@@ -27,7 +27,7 @@ localhost/
 - `src/http/response.rs` - HTTP response building  
 - Request/response validation and error handling
 
-### Person B - Server & I/O
+### MARYAM - Server & I/O
 - `src/server/mod.rs` - Main event loop with epoll
 - Non-blocking I/O handling
 - Socket management for multiple ports
