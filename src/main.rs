@@ -27,7 +27,13 @@ fn main() {
         }
     };
 
-    let mut server = Server::new(config);
+    let mut server = match Server::new(config) {
+        Ok(server) => server,
+        Err(e) => {
+            eprintln!("Error creating server: {}", e);
+            process::exit(1);
+        }
+    };
     
     if let Err(e) = server.run() {
         eprintln!("Server error: {}", e);

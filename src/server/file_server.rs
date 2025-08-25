@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf}; // path manipulation
 use std::io;
 
 /// Handles static file serving
+/// TODO: INTEGRATION POINT - This will be called from server.rs route_request() method
+/// when serving static files from routes with "root" config
 pub struct FileServer;
 
 impl FileServer {
