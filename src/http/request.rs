@@ -1,6 +1,6 @@
 // TODO: Implement HTTP request parsing
 // - Parse request line (method, URI, HTTP version)  (done)
-// - Parse headers
+// - Parse headers (done)
 // - Handle query parameters
 // - Parse cookies
 // - Handle chunked vs content-length body parsing
@@ -60,6 +60,102 @@ impl HttpRequest {
         
         // URI validation
         Self::validate_uri(&uri)?;
+
+        // parse headers
+        let mut headers = Headers::new();
+        for line in header_lines {
+            if line.is_empty() {
+                continue; 
+            }
+            
+            let colon_pos = line.find(':')
+                .ok_or_else(|| format!("Invalid header line: missing colon: {}", line))?;
+            
+            let header_name = line[..colon_pos].trim();
+            let header_value = line[colon_pos + 1..].trim();
+            
+            if header_name.is_empty() {
+                return Err(format!("Invalid header: empty header name: {}", line));
+            }
+            
+            // Validate header name format
+            Self::validate_header_name(header_name)?;
+            
+            headers.insert(header_name.to_string(), header_value.to_string());
+        }
+
+        // HTTP/1.1 specific validations
+        Self::validate_http11_requirements(&headers, &version)?;
+        
+        // body validation
+        Self::validate_body_consistency(&headers, &body)?;
+        
+        Ok(HttpRequest {
+            method,
+            uri,
+            version,
+            headers,
+            body,
+        })
+    }
+        
+    fn validate_uri(uri: &str) -> Result<(), String> {
+        // check URI length (RFC suggests 8000 chars max)
+        if uri.len() > 8000 {
+            return Err("URI too long".to_string());
+        }
+        
+        // check for directory traversal
+        if uri.contains("../") || uri.contains("..\\") {
+            return Err("URI contains directory traversal".to_string());
+        }
+        
+        // check for null bytes or control characters
+        if uri.chars().any(|c| c.is_control() && c != '\t') {
+            return Err("URI contains invalid characters".to_string());
+        }
+        
+        Ok(())
+    }
+    
+    fn validate_header_name(name: &str) -> Result<(), String> {
+        // header names should not contain spaces or special chars (RFC 7230)
+        if name.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(format!("Invalid header name: {}", name));
+        }
+        
+        Ok(())
+    }
+    
+    fn validate_http11_requirements(headers: &Headers, version: &str) -> Result<(), String> {
+        // HTTP/1.1 requires Host header
+        if version == "HTTP/1.1" && headers.get("host").is_none() {
+            return Err("HTTP/1.1 request missing required Host header".to_string());
+        }
+        
+        Ok(())
+    }
+    
+    fn validate_body_consistency(headers: &Headers, body: &[u8]) -> Result<(), String> {
+        // check Content-Length consistency
+        if let Some(content_length_str) = headers.get("content-length") {
+            let content_length: usize = content_length_str.parse()
+                .map_err(|_| "Invalid Content-Length header: not a number")?;
+            
+            if body.len() != content_length {
+                return Err(format!(
+                    "Body size mismatch: Content-Length says {} but got {} bytes", 
+                    content_length, body.len()
+                ));
+            }
+        }
+        
+        // basic body size limit 
+        if body.len() > 10_000_000 { // 10MB limit
+            return Err("Request body too large".to_string());
+        }
+        
+        Ok(())
         
     }
 }
