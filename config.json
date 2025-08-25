@@ -1,0 +1,39 @@
+{
+  "servers": [
+    {
+      "host": "127.0.0.1",
+      "ports": [8080, 8081],
+      "server_name": "localhost",
+      "error_pages": {
+        "400": "static/errors/400.html",
+        "403": "static/errors/403.html", 
+        "404": "static/errors/404.html",
+        "405": "static/errors/405.html",
+        "413": "static/errors/413.html",
+        "500": "static/errors/500.html"
+      },
+      "client_max_body_size": 1048576,
+      "routes": [
+        {
+          "path": "/",
+          "methods": ["GET", "POST"],
+          "root": "www",
+          "index": "index.html",
+          "directory_listing": false
+        },
+        {
+          "path": "/upload",
+          "methods": ["POST"],
+          "root": "www/uploads"
+        },
+        {
+          "path": "/cgi-bin",
+          "methods": ["GET", "POST"],
+          "root": "cgi-bin",
+          "cgi_extension": "py",
+          "cgi_path": "/usr/bin/python3"
+        }
+      ]
+    }
+  ]
+}
