@@ -1,8 +1,8 @@
 use crate::config::Config;
 use super::socket::SocketManager;
 use super::connection::ClientConnection;
-use super::epoll::{EpollManager, EPOLLIN, EPOLLERR, EPOLLHUP};
-use super::file_server::FileServer;
+use super::event_manager::EventManager;
+use mio::{Interest, Token};
 
 // TODO: INTEGRATION POINT - Add teammate's HTTP parsing imports here
 // use crate::http::request::HttpRequest;
@@ -10,25 +10,27 @@ use super::file_server::FileServer;
 
 use std::io;
 use std::collections::HashMap;
-use std::os::unix::io::{RawFd, AsRawFd};
+use mio::net::TcpListener;
 
 pub struct Server {
     config: Config,
     socket_manager: SocketManager,
-    epoll_manager: EpollManager,
-    connections: HashMap<RawFd, ClientConnection>,
+    event_manager: EventManager,
+    connections: HashMap<Token, ClientConnection>, // Active client connections
+    listeners: Vec<TcpListener>, // Listen for new connections
 }
 
 impl Server {
     pub fn new(config: Config) -> io::Result<Self> {
         let socket_manager = SocketManager::new();
-        let epoll_manager = EpollManager::new()?;
+        let event_manager = EventManager::new()?;
         
         Ok(Server { 
             config,
             socket_manager,
-            epoll_manager,
+            event_manager,
             connections: HashMap::new(),
+            listeners: Vec::new(),
         })
     }
 
@@ -38,8 +40,8 @@ impl Server {
         // Step 1: Create sockets for each server:port combination ✓
         self.socket_manager.create_listeners(&self.config)?;
         
-        // Step 2: Set up epoll for non-blocking I/O ✓
-        self.setup_epoll()?;
+        // Step 2: Set up event polling for non-blocking I/O ✓
+        self.setup_event_polling()?;
         
         println!("✅ Server ready! Listening for connections...");
         
@@ -47,12 +49,15 @@ impl Server {
         self.event_loop()
     }
 
-    /// Add all listening sockets to epoll for monitoring
-    fn setup_epoll(&mut self) -> Result<(), io::Error> {
-        for listener in &self.socket_manager.listeners {
-            let fd = listener.as_raw_fd();
-            self.epoll_manager.add_fd(fd, EPOLLIN)?;
-            println!("Added listener fd {} to epoll", fd);
+    /// Register all listening sockets with the event manager
+    fn setup_event_polling(&mut self) -> Result<(), io::Error> {
+        // Move listeners from socket_manager to server for mio registration
+        self.listeners = std::mem::take(&mut self.socket_manager.listeners); // standard library function that replaces the value at a mutable reference with its default value, and returns the original value
+        
+        for (i, listener) in self.listeners.iter_mut().enumerate() {
+            let token = Token(i);
+            self.event_manager.register(listener, token, Interest::READABLE)?;
+            println!("Added listener {} to event polling", token.0);
         }
         Ok(())
     }
@@ -61,49 +66,48 @@ impl Server {
     fn event_loop(&mut self) -> Result<(), io::Error> {
         loop {
             // Wait for events (timeout after 1 second to allow periodic cleanup)
-            let events = self.epoll_manager.wait_for_events(1000)?;
+            let events = self.event_manager.wait_for_events(1000)?;
             
-            for (fd, event_mask) in events {
-                if self.is_listener_fd(fd) {
+            for (token, readable, _writable, error) in events {
+                if self.is_listener_token(token) {
                     // If from a listener → accept new connection
-                    self.handle_new_connection(fd)?;
+                    self.handle_new_connection(token)?;
 
-                } else if event_mask & (EPOLLERR | EPOLLHUP) != 0 {
-                    // If error/hangup → close connection
-                    self.handle_connection_close(fd);
+                } else if error {
+                    // If error → close connection
+                    self.handle_connection_close(token);
 
-                } else if event_mask & EPOLLIN != 0 {
+                } else if readable {
                     // If ready to read → read data
-                    self.handle_client_data(fd)?;
+                    self.handle_client_data(token)?;
                 }
             }
         }
     }
 
-    /// Check if this fd belongs to one of our listening sockets
-    fn is_listener_fd(&self, fd: RawFd) -> bool {
-        self.socket_manager.listeners.iter()
-            .any(|listener| listener.as_raw_fd() == fd)
+    /// Check if this token belongs to one of our listening sockets
+    fn is_listener_token(&self, token: Token) -> bool {
+        token.0 < self.listeners.len()
     }
 
     /// Handle new incoming connection
-    fn handle_new_connection(&mut self, listener_fd: RawFd) -> Result<(), io::Error> {
-
-        // Find the listener that corresponds to this fd
-        let listener = self.socket_manager.listeners.iter()
-            .find(|l| l.as_raw_fd() == listener_fd)
-            .expect("Listener not found for fd");
-
+    fn handle_new_connection(&mut self, listener_token: Token) -> Result<(), io::Error> {
+        let listener_idx = listener_token.0;
+        
         // Accept the new connection
-        match listener.accept() {
-            Ok((stream, addr)) => {
-                let client_fd = stream.as_raw_fd();
-                println!("New connection from {} (fd: {})", addr, client_fd);
+        match self.listeners[listener_idx].accept() {
+            Ok((mut stream, addr)) => {
+                println!("New connection from {}", addr);
                 
-                // Create ClientConnection and add to epoll
+                // Generate new token for this client connection
+                let client_token = Token(1000 + self.connections.len());
+                
+                // Register the client stream with event manager
+                self.event_manager.register(&mut stream, client_token, Interest::READABLE)?;
+                
+                // Create ClientConnection
                 let client_conn = ClientConnection::new(stream, addr)?;
-                self.epoll_manager.add_fd(client_fd, EPOLLIN)?;
-                self.connections.insert(client_fd, client_conn);
+                self.connections.insert(client_token, client_conn);
             }
             Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
                 // No pending connections right now, that's ok
@@ -115,9 +119,9 @@ impl Server {
     }
 
     /// Handle data from existing client connection
-    fn handle_client_data(&mut self, client_fd: RawFd) -> Result<(), io::Error> {
+    fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
         // First, try to read data and get request if complete (without holding the borrow)
-        let request_status = if let Some(connection) = self.connections.get_mut(&client_fd) {
+        let request_status = if let Some(connection) = self.connections.get_mut(&client_token) {
             match connection.try_read() {
                 Ok(true) => Some(connection.get_request_string()), // Request complete
                 Ok(false) => return Ok(()), // Need more data, keep connection open
@@ -152,7 +156,7 @@ impl Server {
                 // TEMPORARY: Simple response until HTTP parsing is ready
                 let response = self.create_simple_response();
                 
-                if let Some(connection) = self.connections.get_mut(&client_fd) {
+                if let Some(connection) = self.connections.get_mut(&client_token) {
                     println!("Processing request from {} - RAW REQUEST: {}", connection.addr, request_str.lines().next().unwrap_or(""));
                     connection.send_response(response.as_bytes())?;
                 }
@@ -166,7 +170,7 @@ impl Server {
                     body
                 );
                 
-                if let Some(connection) = self.connections.get_mut(&client_fd) {
+                if let Some(connection) = self.connections.get_mut(&client_token) {
                     connection.send_response(error_response.as_bytes())?;
                 }
             }
@@ -176,7 +180,7 @@ impl Server {
         }
         
         // Close connection after processing (HTTP/1.0 style for now)
-        self.handle_connection_close(client_fd);
+        self.handle_connection_close(client_token);
         Ok(())
     }
 
@@ -225,10 +229,10 @@ impl Server {
     }
 
     /// Clean up a connection that's being closed
-    fn handle_connection_close(&mut self, client_fd: RawFd) {
-        if let Some(_) = self.connections.remove(&client_fd) {
-            println!("❌ Closing connection fd: {}", client_fd);
-            let _ = self.epoll_manager.remove_fd(client_fd);
+    fn handle_connection_close(&mut self, client_token: Token) {
+        if let Some(mut connection) = self.connections.remove(&client_token) {
+            println!("❌ Closing connection token: {}", client_token.0);
+            let _ = self.event_manager.deregister(&mut connection.stream);
             // TcpStream will be dropped automatically when ClientConnection is dropped
         }
     }

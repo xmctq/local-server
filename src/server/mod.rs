@@ -1,5 +1,5 @@
 // TODO: Implement the main server logic
-// ✓ Single-threaded event loop using epoll (Linux) or equivalent
+// ✓ Single-threaded event loop using mio (cross-platform)
 // ✓ Handle multiple servers on different ports  
 // ✓ Non-blocking I/O for all operations
 // - Request timeout handling
@@ -8,7 +8,7 @@
 
 mod socket;
 mod connection;
-mod epoll;
+mod event_manager;
 mod file_server;
 mod server;
 

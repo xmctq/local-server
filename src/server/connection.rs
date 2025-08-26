@@ -1,4 +1,5 @@
-use std::net::{TcpStream, SocketAddr};
+use mio::net::TcpStream;
+use std::net::SocketAddr;
 use std::io::{self, Read, Write};
 
 const BUFFER_SIZE: usize = 4096; // 4KB buffer size
@@ -14,8 +15,7 @@ pub struct ClientConnection {
 
 impl ClientConnection {
     pub fn new(stream: TcpStream, addr: SocketAddr) -> io::Result<Self> {
-        // Set connection to non-blocking - meaning read() won't hang if there's no data yet
-        stream.set_nonblocking(true)?;
+        // mio TcpStream is already non-blocking by default
         
         Ok(Self {
             stream,

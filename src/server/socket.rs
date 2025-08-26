@@ -1,6 +1,6 @@
 use crate::config::Config;
+use mio::net::TcpListener;
 use std::io;
-use std::net::TcpListener;
 
 /// Handles socket creation and binding for multiple host:port combinations
 pub struct SocketManager {
@@ -15,7 +15,7 @@ impl SocketManager {
     }
 
     /// Create and bind sockets for all host:port combinations in config
-    /// Sets all sockets to non-blocking mode
+    /// mio TcpListener is already non-blocking by default
     pub fn create_listeners(&mut self, config: &Config) -> Result<(), io::Error> {
         
         for server_config in &config.servers {
@@ -23,10 +23,7 @@ impl SocketManager {
                 let addr = format!("{}:{}", server_config.host, port);
                 println!("Binding to {}", addr);
                 
-                let listener = TcpListener::bind(&addr)?;
-                
-                // Set socket to non-blocking mode - crucial for epoll
-                listener.set_nonblocking(true)?;
+                let listener = TcpListener::bind(addr.parse().map_err(|e| io::Error::new(io::ErrorKind::InvalidInput, e))?)?;
                 
                 self.listeners.push(listener);
             }
