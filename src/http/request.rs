@@ -342,3 +342,89 @@ impl HttpRequest {
         data.windows(2).position(|window| window == b"\r\n")
     }
 }
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_basic_get_request() {
+        let request_data = b"GET /index.html HTTP/1.1\r\nHost: localhost:8080\r\n\r\n";
+        let result = HttpRequest::parse(request_data);
+        
+        assert!(result.is_ok());
+        let request = result.unwrap();
+        assert_eq!(request.method, Method::GET);
+        assert_eq!(request.uri, "/index.html");
+        assert_eq!(request.version, "HTTP/1.1");
+        assert_eq!(request.headers.get("host").unwrap(), "localhost:8080");
+        assert!(request.body.is_empty());
+    }
+
+    #[test]
+    fn test_post_with_content_length() {
+        let request_data = b"POST /api/users HTTP/1.1\r\nHost: localhost\r\nContent-Length: 13\r\n\r\nHello, World!";
+        let result = HttpRequest::parse(request_data);
+        
+        assert!(result.is_ok());
+        let request = result.unwrap();
+        assert_eq!(request.method, Method::POST);
+        assert_eq!(request.uri, "/api/users");
+        assert_eq!(request.body, b"Hello, World!");
+    }
+
+    #[test]
+    fn test_chunked_encoding() {
+        let request_data = b"POST /upload HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nHello\r\n6\r\nWorld!\r\n0\r\n\r\n";
+        let result = HttpRequest::parse(request_data);
+        
+        assert!(result.is_ok());
+        let request = result.unwrap();
+        assert_eq!(request.method, Method::POST);
+        assert_eq!(String::from_utf8_lossy(&request.body), "HelloWorld!");
+    }
+
+    #[test]
+    fn test_query_parameters() {
+        let request_data = b"GET /search?q=rust+programming&limit=10&debug HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        let result = HttpRequest::parse(request_data);
+        
+        assert!(result.is_ok());
+        let request = result.unwrap();
+        let params = request.query_params();
+        
+        assert_eq!(params.get("q").unwrap(), "rust programming");
+        assert_eq!(params.get("limit").unwrap(), "10");
+        assert_eq!(params.get("debug").unwrap(), "");
+    }
+
+    #[test]
+    fn test_cookies() {
+        let request_data = b"GET /dashboard HTTP/1.1\r\nHost: localhost\r\nCookie: session=abc123; user=john; theme=dark\r\n\r\n";
+        let result = HttpRequest::parse(request_data);
+        
+        assert!(result.is_ok());
+        let request = result.unwrap();
+        let cookies = request.cookies();
+        
+        assert_eq!(cookies.get("session").unwrap(), "abc123");
+        assert_eq!(cookies.get("user").unwrap(), "john");
+        assert_eq!(cookies.get("theme").unwrap(), "dark");
+    }
+
+    #[test]
+    fn test_error_cases() {
+        // Test malformed request
+        let bad_request = b"GET /path\r\nHost: localhost\r\n\r\n"; // Missing HTTP version
+        assert!(HttpRequest::parse(bad_request).is_err());
+        
+        // Test directory traversal
+        let traversal = b"GET /../../../etc/passwd HTTP/1.1\r\nHost: localhost\r\n\r\n";
+        assert!(HttpRequest::parse(traversal).is_err());
+        
+        // Test missing Host header for HTTP/1.1
+        let no_host = b"GET /path HTTP/1.1\r\n\r\n";
+        assert!(HttpRequest::parse(no_host).is_err());
+    }
+}
