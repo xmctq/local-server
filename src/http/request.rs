@@ -2,7 +2,7 @@
 // - Parse request line (method, URI, HTTP version)  (done)
 // - Parse headers (done)
 // - Handle query parameters (done)
-// - Parse cookies
+// - Parse cookies (done)
 // - Handle chunked vs content-length body parsing
 
 use super::{Headers, Method};
@@ -139,6 +139,47 @@ impl HttpRequest {
         }
         
         params
+    }
+
+    pub fn cookies(&self) -> HashMap<String, String> {
+        let mut cookies = HashMap::new();
+        
+        // Get the Cookie header
+        if let Some(cookie_header) = self.headers.get("cookie") {
+            // Split by semicolon to get individual cookies
+            for cookie_pair in cookie_header.split(';') {
+                let cookie_pair = cookie_pair.trim();
+                
+                if cookie_pair.is_empty() {
+                    continue;
+                }
+                
+                // Find the first = to split name and value
+                if let Some(eq_pos) = cookie_pair.find('=') {
+                    let name = cookie_pair[..eq_pos].trim();
+                    let value = cookie_pair[eq_pos + 1..].trim();
+                    
+                    if !name.is_empty() {
+                        // Basic cookie value decoding (remove quotes if present)
+                        let decoded_value = if value.starts_with('"') && value.ends_with('"') && value.len() >= 2 {
+                            &value[1..value.len()-1]
+                        } else {
+                            value
+                        };
+                        
+                        cookies.insert(name.to_string(), decoded_value.to_string());
+                    }
+                } else {
+                    // Handle cookies without values (rare but possible)
+                    let name = cookie_pair.trim();
+                    if !name.is_empty() {
+                        cookies.insert(name.to_string(), String::new());
+                    }
+                }
+            }
+        }
+        
+        cookies
     }
     
     // Simple URL decoding helper
