@@ -1,31 +1,31 @@
-use crate::config::Config;
-use super::socket::SocketManager;
 use super::connection::ClientConnection;
 use super::event_manager::EventManager;
+use super::socket::SocketManager;
+use crate::config::Config;
 use mio::{Interest, Token};
 
 // TODO: INTEGRATION POINT - Add teammate's HTTP parsing imports here
 // use crate::http::request::HttpRequest;
 // use crate::http::response::HttpResponse;
 
-use std::io;
-use std::collections::HashMap;
 use mio::net::TcpListener;
+use std::collections::HashMap;
+use std::io;
 
 pub struct Server {
     config: Config,
     socket_manager: SocketManager,
     event_manager: EventManager,
     connections: HashMap<Token, ClientConnection>, // Active client connections
-    listeners: Vec<TcpListener>, // Listen for new connections
+    listeners: Vec<TcpListener>,                   // Listen for new connections
 }
 
 impl Server {
     pub fn new(config: Config) -> io::Result<Self> {
         let socket_manager = SocketManager::new();
         let event_manager = EventManager::new()?;
-        
-        Ok(Server { 
+
+        Ok(Server {
             config,
             socket_manager,
             event_manager,
@@ -36,27 +36,28 @@ impl Server {
 
     pub fn run(&mut self) -> Result<(), io::Error> {
         println!("🚀 Starting server...");
-        
-        // Step 1: Create sockets for each server:port combination ✓
-        self.socket_manager.create_listeners(&self.config)?;
-        
-        // Step 2: Set up event polling for non-blocking I/O ✓
-        self.setup_event_polling()?;
-        
+
+        // 1. Create listening sockets
+        self.socket_manager.create_listeners(&self.config)?; // Bind listeners to ports from config
+
+        // 2. Register listeners with event system
+        self.setup_event_polling()?; // Add to mio Poll
+
         println!("✅ Server ready! Listening for connections...");
-        
-        // Step 3: Main event loop - Handle incoming connections ✓
-        self.event_loop()
+
+        // 3. Start main loop
+        self.event_loop() // Wait for events and handle them
     }
 
     /// Register all listening sockets with the event manager
     fn setup_event_polling(&mut self) -> Result<(), io::Error> {
         // Move listeners from socket_manager to server for mio registration
         self.listeners = std::mem::take(&mut self.socket_manager.listeners); // standard library function that replaces the value at a mutable reference with its default value, and returns the original value
-        
+
         for (i, listener) in self.listeners.iter_mut().enumerate() {
             let token = Token(i);
-            self.event_manager.register(listener, token, Interest::READABLE)?;
+            self.event_manager
+                .register(listener, token, Interest::READABLE)?;
             println!("Added listener {} to event polling", token.0);
         }
         Ok(())
@@ -67,16 +68,14 @@ impl Server {
         loop {
             // Wait for events (timeout after 1 second to allow periodic cleanup)
             let events = self.event_manager.wait_for_events(1000)?;
-            
+
             for (token, readable, _writable, error) in events {
                 if self.is_listener_token(token) {
                     // If from a listener → accept new connection
                     self.handle_new_connection(token)?;
-
                 } else if error {
                     // If error → close connection
                     self.handle_connection_close(token);
-
                 } else if readable {
                     // If ready to read → read data
                     self.handle_client_data(token)?;
@@ -93,18 +92,19 @@ impl Server {
     /// Handle new incoming connection
     fn handle_new_connection(&mut self, listener_token: Token) -> Result<(), io::Error> {
         let listener_idx = listener_token.0;
-        
+
         // Accept the new connection
         match self.listeners[listener_idx].accept() {
             Ok((mut stream, addr)) => {
                 println!("New connection from {}", addr);
-                
+
                 // Generate new token for this client connection
                 let client_token = Token(1000 + self.connections.len());
-                
+
                 // Register the client stream with event manager
-                self.event_manager.register(&mut stream, client_token, Interest::READABLE)?;
-                
+                self.event_manager
+                    .register(&mut stream, client_token, Interest::READABLE)?;
+
                 // Create ClientConnection
                 let client_conn = ClientConnection::new(stream, addr)?;
                 self.connections.insert(client_token, client_conn);
@@ -114,7 +114,7 @@ impl Server {
             }
             Err(e) => return Err(e),
         }
-        
+
         Ok(())
     }
 
@@ -125,12 +125,12 @@ impl Server {
             match connection.try_read() {
                 Ok(true) => Some(connection.get_request_string()), // Request complete
                 Ok(false) => return Ok(()), // Need more data, keep connection open
-                Err(_) => None, // Error reading, will close connection
+                Err(_) => None,             // Error reading, will close connection
             }
         } else {
             None // Connection not found, will close it
         };
-        
+
         // Now process the request (no conflicting borrows)
         match request_status {
             Some(Ok(request_str)) => {
@@ -155,9 +155,13 @@ impl Server {
 
                 // TEMPORARY: Simple response until HTTP parsing is ready
                 let response = self.create_simple_response();
-                
+
                 if let Some(connection) = self.connections.get_mut(&client_token) {
-                    println!("Processing request from {} - RAW REQUEST: {}", connection.addr, request_str.lines().next().unwrap_or(""));
+                    println!(
+                        "Processing request from {} - RAW REQUEST: {}",
+                        connection.addr,
+                        request_str.lines().next().unwrap_or("")
+                    );
                     connection.send_response(response.as_bytes())?;
                 }
             }
@@ -169,7 +173,7 @@ impl Server {
                     body.len(),
                     body
                 );
-                
+
                 if let Some(connection) = self.connections.get_mut(&client_token) {
                     connection.send_response(error_response.as_bytes())?;
                 }
@@ -178,7 +182,7 @@ impl Server {
                 // Error reading or connection not found, will close below
             }
         }
-        
+
         // Close connection after processing (HTTP/1.0 style for now)
         self.handle_connection_close(client_token);
         Ok(())
@@ -195,14 +199,14 @@ impl Server {
     }
 
     // TODO: INTEGRATION POINT - Add these methods when HTTP parsing is ready
-    // 
+    //
     // /// Route an HTTP request based on config and return appropriate response
     // fn route_request(&self, request: &HttpRequest) -> Result<String, io::Error> {
     //     // 1. Find matching server config based on Host header
     //     // 2. Find matching route based on path and method
     //     // 3. Handle different route types:
     //     //    - Static files: use FileServer::serve_file()
-    //     //    - CGI: execute script and return output  
+    //     //    - CGI: execute script and return output
     //     //    - Redirects: return 301/302 response
     //     //    - Upload: handle file upload to specified directory
     //     // 4. Return HttpResponse::to_string()
@@ -218,7 +222,12 @@ impl Server {
     // }
 
     /// Send an error response
-    fn send_error_response(&self, connection: &mut ClientConnection, code: u16, message: &str) -> Result<(), io::Error> {
+    fn send_error_response(
+        &self,
+        connection: &mut ClientConnection,
+        code: u16,
+        message: &str,
+    ) -> Result<(), io::Error> {
         let body = format!("<html><body><h1>{} {}</h1></body></html>", code, message);
         let response = format!(
             "HTTP/1.1 {} {}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
