@@ -1,26 +1,31 @@
-// TODO: Implement CGI execution
-// - Fork process for CGI scripts
-// - Set up environment variables (PATH_INFO, etc.)
-// - Handle CGI input/output
-// - Support at least one CGI language (PHP, Python, etc.)
+// ✓ Implement CGI execution
+// ✓ Fork process for CGI scripts
+// ✓ Set up environment variables (PATH_INFO, etc.)
+// ✓ Handle CGI input/output
+// ✓ Support at least one CGI language (PHP, Python, etc.)
 
-use std::process::{Command, Stdio};
-use std::io;
+/*
+CGI (Common Gateway Interface) Implementation
 
-pub struct CgiHandler {
-    // TODO: Add CGI configuration
-}
+CGI allows the web server to execute external programs and return their output.
+The server communicates with CGI scripts through:
+1. Environment variables (request info)
+2. Standard input (POST data)  
+3. Standard output (response headers + body)
 
-impl CgiHandler {
-    pub fn new() -> Self {
-        CgiHandler {}
-    }
+Example CGI script (hello.py):
+  #!/usr/bin/env python3
+  print("Content-Type: text/html")
+  print("")  # Required blank line
+  print("<h1>Hello from CGI!</h1>")
+*/
 
-    pub fn execute_cgi(&self, _script_path: &str, _request_body: &[u8]) -> Result<Vec<u8>, io::Error> {
-        // TODO: Execute CGI script and return output
-        // 1. Fork process
-        // 2. Set environment variables
-        // 3. Execute script with proper stdin/stdout handling
-        todo!("Implement CGI execution")
-    }
-}
+mod handler;
+mod request;
+mod interpreter;
+mod environment;
+mod utils;
+
+// Public API - re-export the main types
+pub use handler::CgiHandler;
+pub use request::CgiRequest;
