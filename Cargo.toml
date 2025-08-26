@@ -14,3 +14,7 @@ criterion = "0.5"
 [[bin]]
 name = "server"
 path = "src/main.rs"
+
+[[bin]]
+name = "test_parser"
+path = "src/bin/test_parser.rs"
