@@ -3,7 +3,7 @@
 // - Parse headers (done)
 // - Handle query parameters (done)
 // - Parse cookies (done)
-// - Handle chunked vs content-length body parsing
+// - Handle chunked vs content-length body parsing (done)
 
 use super::{Headers, Method};
 use std::collections::HashMap;
@@ -27,9 +27,9 @@ impl HttpRequest {
             .ok_or("Invalid HTTP request: missing header/body separator")?;
         
         let headers_data = &data[..headers_end];
-        let body = data[headers_end + separator.len()..].to_vec();
+        let body_start = headers_end + separator.len(); // Store the start position
         
-        // vlidate headers are valid UTF-8
+        // validate headers are valid UTF-8
         let headers_str = std::str::from_utf8(headers_data)
             .map_err(|_| "Invalid HTTP request: headers contain invalid UTF-8")?;
         
@@ -88,8 +88,8 @@ impl HttpRequest {
         // HTTP/1.1 specific validations
         Self::validate_http11_requirements(&headers, &version)?;
         
-        // body validation
-        Self::validate_body_consistency(&headers, &body)?;
+        // parse the body using the headers (MOVED HERE)
+        let body = Self::parse_body(&data[body_start..], &headers)?;
         
         Ok(HttpRequest {
             method,
@@ -100,9 +100,99 @@ impl HttpRequest {
         })
     }
 
-      pub fn query_params(&self) -> HashMap<String, String> {
-        let mut params = HashMap::new();
+    fn parse_body(body_data: &[u8], headers: &Headers) -> Result<Vec<u8>, String> {
+        // Check for chunked transfer encoding
+        if let Some(transfer_encoding) = headers.get("transfer-encoding") {
+            if transfer_encoding.to_lowercase().contains("chunked") {
+                return Self::parse_chunked_body(body_data);
+            }
+        }
         
+        // Handle Content-Length body
+        if let Some(content_length_str) = headers.get("content-length") {
+            let content_length: usize = content_length_str.parse()
+                .map_err(|_| "Invalid Content-Length header: not a number")?;
+            
+            if body_data.len() < content_length {
+                return Err("Incomplete request body".to_string());
+            }
+            
+            return Ok(body_data[..content_length].to_vec());
+        }
+        
+        // No Content-Length or Transfer-Encoding, assume no body
+        Ok(Vec::new())
+    }
+
+    fn parse_chunked_body(body_data: &[u8]) -> Result<Vec<u8>, String> {
+        let mut result = Vec::new();
+        let mut pos = 0;
+        
+        loop {
+            // Check if we have enough data to read a chunk size line
+            if pos >= body_data.len() {
+                return Err("Invalid chunked encoding: unexpected end of data".to_string());
+            }
+            
+            // find the end of the chunk size line (\r\n)
+            let size_line_end = Self::find_crlf(&body_data[pos..])
+                .ok_or("Invalid chunked encoding: missing chunk size line ending")?;
+            
+            // validate bounds before slice
+            if pos + size_line_end > body_data.len() {
+                return Err("Invalid chunked encoding: chunk size line out of bounds".to_string());
+            }
+            
+            // extract chunk size line
+            let size_line = std::str::from_utf8(&body_data[pos..pos + size_line_end])
+                .map_err(|_| "Invalid chunked encoding: chunk size not UTF-8")?;
+            
+            // parse chunk size (hex) - ignore chunk extensions after ';'
+            let size_str = size_line.split(';').next().unwrap_or("").trim();
+            
+            // validate chunk size is not empty
+            if size_str.is_empty() {
+                return Err("Invalid chunked encoding: empty chunk size".to_string());
+            }
+            
+            let chunk_size = usize::from_str_radix(size_str, 16)
+                .map_err(|_| format!("Invalid chunked encoding: invalid chunk size '{}'", size_str))?;
+            
+            // move position past size line and \r\n
+            pos += size_line_end + 2;
+            
+            // if chunk size is 0, this is the last chunk
+            if chunk_size == 0 {
+                // look for final \r\n
+                if pos + 1 < body_data.len() && &body_data[pos..pos + 2] == b"\r\n" {
+                    break;
+                } else if pos < body_data.len() {
+                    break;
+                }
+                break;
+            }
+            
+            if pos + chunk_size + 2 > body_data.len() {
+                return Err("Invalid chunked encoding: incomplete chunk data".to_string());
+            }
+            
+            result.extend_from_slice(&body_data[pos..pos + chunk_size]);
+            
+            pos += chunk_size;
+            
+            if pos + 2 > body_data.len() || &body_data[pos..pos + 2] != b"\r\n" {
+                return Err("Invalid chunked encoding: chunk not terminated with \\r\\n".to_string());
+            }
+            
+            pos += 2;
+        }
+        
+        Ok(result)
+    }
+
+    pub fn query_params(&self) -> HashMap<String, String> {
+        let mut params = HashMap::new();
+
         // find the query string from after '?'
         if let Some(query_start) = self.uri.find('?') {
             let query_string = &self.uri[query_start + 1..];
@@ -114,7 +204,6 @@ impl HttpRequest {
                 query_string
             };
             
-            // Parse key=value pairs separated by &
             for pair in query_string.split('&') {
                 if pair.is_empty() {
                     continue;
@@ -130,7 +219,7 @@ impl HttpRequest {
                         params.insert(decoded_key, decoded_value);
                     }
                 } else {
-                    // Handle key without value (exmp ?debug)
+                    // handle key without value (exmp ?debug)
                     if let Ok(decoded_key) = Self::url_decode(pair) {
                         params.insert(decoded_key, String::new());
                     }
@@ -144,7 +233,7 @@ impl HttpRequest {
     pub fn cookies(&self) -> HashMap<String, String> {
         let mut cookies = HashMap::new();
         
-        // Get the Cookie header
+        // get the Cookie header
         if let Some(cookie_header) = self.headers.get("cookie") {
             // Split by semicolon to get individual cookies
             for cookie_pair in cookie_header.split(';') {
@@ -154,13 +243,11 @@ impl HttpRequest {
                     continue;
                 }
                 
-                // Find the first = to split name and value
                 if let Some(eq_pos) = cookie_pair.find('=') {
                     let name = cookie_pair[..eq_pos].trim();
                     let value = cookie_pair[eq_pos + 1..].trim();
                     
                     if !name.is_empty() {
-                        // Basic cookie value decoding (remove quotes if present)
                         let decoded_value = if value.starts_with('"') && value.ends_with('"') && value.len() >= 2 {
                             &value[1..value.len()-1]
                         } else {
@@ -170,7 +257,7 @@ impl HttpRequest {
                         cookies.insert(name.to_string(), decoded_value.to_string());
                     }
                 } else {
-                    // Handle cookies without values (rare but possible)
+                    // handle cookies without values (rare but possible)
                     let name = cookie_pair.trim();
                     if !name.is_empty() {
                         cookies.insert(name.to_string(), String::new());
@@ -182,32 +269,36 @@ impl HttpRequest {
         cookies
     }
     
-    // Simple URL decoding helper
     fn url_decode(input: &str) -> Result<String, String> {
-        let mut result = String::new();
+        let mut bytes = Vec::new();
         let mut chars = input.chars().peekable();
         
         while let Some(ch) = chars.next() {
             match ch {
                 '%' => {
-                    // get next two characters for hex code
                     let hex: String = chars.by_ref().take(2).collect();
                     if hex.len() == 2 {
                         if let Ok(byte) = u8::from_str_radix(&hex, 16) {
-                            result.push(byte as char);
+                            bytes.push(byte);
                         } else {
-                            return Err("Invalid URL encoding".to_string());
+                            return Err("Invalid URL encoding: invalid hex sequence".to_string());
                         }
                     } else {
-                        return Err("Invalid URL encoding".to_string());
+                        return Err("Invalid URL encoding: incomplete hex sequence".to_string());
                     }
                 }
-                '+' => result.push(' '), 
-                _ => result.push(ch),
+                '+' => bytes.push(b' '), // + becomes space in query params
+                _ => {
+                    // handle regular characters (convert back to UTF-8 bytes)
+                    let char_str = ch.to_string();
+                    bytes.extend_from_slice(char_str.as_bytes());
+                }
             }
         }
         
-        Ok(result)
+        // Convert bytes back to valid UTF-8 string
+        String::from_utf8(bytes)
+            .map_err(|_| "Invalid URL encoding: result is not valid UTF-8".to_string())
     }
         
     fn validate_uri(uri: &str) -> Result<(), String> {
@@ -246,27 +337,8 @@ impl HttpRequest {
         
         Ok(())
     }
-    
-    fn validate_body_consistency(headers: &Headers, body: &[u8]) -> Result<(), String> {
-        // check Content-Length consistency
-        if let Some(content_length_str) = headers.get("content-length") {
-            let content_length: usize = content_length_str.parse()
-                .map_err(|_| "Invalid Content-Length header: not a number")?;
-            
-            if body.len() != content_length {
-                return Err(format!(
-                    "Body size mismatch: Content-Length says {} but got {} bytes", 
-                    content_length, body.len()
-                ));
-            }
-        }
         
-        // basic body size limit 
-        if body.len() > 10_000_000 { // 10MB limit
-            return Err("Request body too large".to_string());
-        }
-        
-        Ok(())
-        
+    fn find_crlf(data: &[u8]) -> Option<usize> {
+        data.windows(2).position(|window| window == b"\r\n")
     }
 }
