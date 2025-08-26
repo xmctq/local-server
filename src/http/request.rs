@@ -1,11 +1,12 @@
 // TODO: Implement HTTP request parsing
 // - Parse request line (method, URI, HTTP version)  (done)
 // - Parse headers (done)
-// - Handle query parameters
+// - Handle query parameters (done)
 // - Parse cookies
 // - Handle chunked vs content-length body parsing
 
 use super::{Headers, Method};
+use std::collections::HashMap;
 
 #[derive(Debug)]
 pub struct HttpRequest {
@@ -97,6 +98,75 @@ impl HttpRequest {
             headers,
             body,
         })
+    }
+
+      pub fn query_params(&self) -> HashMap<String, String> {
+        let mut params = HashMap::new();
+        
+        // find the query string from after '?'
+        if let Some(query_start) = self.uri.find('?') {
+            let query_string = &self.uri[query_start + 1..];
+            
+            // Handle fragment (#) and remove everything after it
+            let query_string = if let Some(fragment_pos) = query_string.find('#') {
+                &query_string[..fragment_pos]
+            } else {
+                query_string
+            };
+            
+            // Parse key=value pairs separated by &
+            for pair in query_string.split('&') {
+                if pair.is_empty() {
+                    continue;
+                }
+                
+                if let Some(eq_pos) = pair.find('=') {
+                    let key = &pair[..eq_pos];
+                    let value = &pair[eq_pos + 1..];
+                    
+                    // URL decode key and value
+                    if let (Ok(decoded_key), Ok(decoded_value)) = 
+                        (Self::url_decode(key), Self::url_decode(value)) {
+                        params.insert(decoded_key, decoded_value);
+                    }
+                } else {
+                    // Handle key without value (exmp ?debug)
+                    if let Ok(decoded_key) = Self::url_decode(pair) {
+                        params.insert(decoded_key, String::new());
+                    }
+                }
+            }
+        }
+        
+        params
+    }
+    
+    // Simple URL decoding helper
+    fn url_decode(input: &str) -> Result<String, String> {
+        let mut result = String::new();
+        let mut chars = input.chars().peekable();
+        
+        while let Some(ch) = chars.next() {
+            match ch {
+                '%' => {
+                    // get next two characters for hex code
+                    let hex: String = chars.by_ref().take(2).collect();
+                    if hex.len() == 2 {
+                        if let Ok(byte) = u8::from_str_radix(&hex, 16) {
+                            result.push(byte as char);
+                        } else {
+                            return Err("Invalid URL encoding".to_string());
+                        }
+                    } else {
+                        return Err("Invalid URL encoding".to_string());
+                    }
+                }
+                '+' => result.push(' '), 
+                _ => result.push(ch),
+            }
+        }
+        
+        Ok(result)
     }
         
     fn validate_uri(uri: &str) -> Result<(), String> {
