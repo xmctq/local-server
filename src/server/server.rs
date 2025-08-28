@@ -205,66 +205,55 @@ impl Server {
 //     }
 
 fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
-    // Read data from connection
+    // 1Read request data from connection
     let request_status = if let Some(connection) = self.connections.get_mut(&client_token) {
         match connection.try_read() {
-            Ok(true) => Some(connection.get_request_string()), // request complete
-            Ok(false) => return Ok(()), // need more data
-            Err(_) => None,             // read error, will close connection
+            Ok(true) => Some(connection.get_request_string()), // Complete request received
+            Ok(false) => return Ok(()), // Partial request, wait for more
+            Err(_) => None,             // Read error, close connection
         }
     } else {
-        None // connection not found
+        None // Connection not found
     };
 
-    // Process request
-    match request_status {
-        Some(Ok(request_str)) => {
-            // Parse the HTTP request
-            let http_request = match HttpRequest::parse(request_str.as_bytes()) {
-                Ok(req) => req,
-                Err(err_msg) => {
-                    // Invalid request → 400 Bad Request
-                    if let Some(conn) = self.connections.get_mut(&client_token) {
-                        let _ = HttpResponse::error(400, &format!("<html><body><h1>400 Bad Request</h1><p>{}</p></body></html>", err_msg));
-                        let response = HttpResponse::error(400, &format!("<html><body><h1>400 Bad Request</h1><p>{}</p></body></html>", err_msg));
-                        let _ = conn.send_response(&response.to_bytes());
+    // Process request outside of borrow
+    if let Some(Ok(request_bytes)) = request_status {
+        match HttpRequest::parse(request_bytes.as_bytes()) {
+            Ok(http_request) => {
+                //  Route the request
+                let response = match self.route_request(&http_request) {
+                    Ok(resp) => resp,
+                    Err(err) => {
+                        println!("Routing error: {}", err);
+                        HttpResponse::error(500, "Internal Server Error")
                     }
-                    self.handle_connection_close(client_token);
-                    return Ok(());
+                };
+
+                //  Send response
+                if let Some(connection) = self.connections.get_mut(&client_token) {
+                    connection.send_response(&response.to_bytes())?;
                 }
-            };
-
-            // Route request based on config (stub for now)
-            // TODO: implement route_request() for real static/CGI handling
-            let body = b"<html><body><h1>Hello from Localhost Server!</h1><p>Server is working!</p></body></html>";
-            let response = HttpResponse::ok(body, "text/html");
-
-            if let Some(conn) = self.connections.get_mut(&client_token) {
-                println!(
-                    "Processing request from {} - {} {}",
-                    conn.addr,
-                    http_request.method.as_str(),
-                    http_request.uri
-                );
-                conn.send_response(&response.to_bytes())?;
+            }
+            Err(err_msg) => {
+                // ❌ Bad request → 400
+                println!("Failed to parse HTTP request: {}", err_msg);
+                if let Some(connection) = self.connections.get_mut(&client_token) {
+                    let response = HttpResponse::error(400, "Bad Request");
+                    connection.send_response(&response.to_bytes())?;
+                }
             }
         }
-        Some(Err(_)) => {
-            // Raw read error → 400 Bad Request
-            if let Some(conn) = self.connections.get_mut(&client_token) {
-                let response = HttpResponse::error(400, "<html><body><h1>400 Bad Request</h1></body></html>");
-                conn.send_response(&response.to_bytes())?;
-            }
-        }
-        None => {
-            // Connection not found or read error → just close
-        }
+
+        // Close connection after response (HTTP/1.0 style)
+        self.handle_connection_close(client_token);
+    } else {
+        // Read error or no data → close connection
+        self.handle_connection_close(client_token);
     }
 
-    // Close connection after processing
-    self.handle_connection_close(client_token);
     Ok(())
 }
+
 
 
     /// Create a simple HTTP response (temporary - will be replaced with proper routing)
