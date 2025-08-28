@@ -2,6 +2,8 @@ use super::connection::ClientConnection;
 use super::event_manager::EventManager;
 use super::socket::SocketManager;
 use crate::config::Config;
+use crate::http::{HttpRequest, HttpResponse};
+use super::file_server::FileServer;
 use mio::{Interest, Token};
 
 // TODO: INTEGRATION POINT - Add teammate's HTTP parsing imports here
@@ -119,74 +121,151 @@ impl Server {
     }
 
     /// Handle data from existing client connection
-    fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
-        // First, try to read data and get request if complete (without holding the borrow)
-        let request_status = if let Some(connection) = self.connections.get_mut(&client_token) {
-            match connection.try_read() {
-                Ok(true) => Some(connection.get_request_string()), // Request complete
-                Ok(false) => return Ok(()), // Need more data, keep connection open
-                Err(_) => None,             // Error reading, will close connection
-            }
-        } else {
-            None // Connection not found, will close it
-        };
+//     fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
+//         // First, try to read data and get request if complete (without holding the borrow)
+//         let request_status = if let Some(connection) = self.connections.get_mut(&client_token) {
+//             match connection.try_read() {
+//                 Ok(true) => Some(connection.get_request_string()), // Request complete
+//                 Ok(false) => return Ok(()), // Need more data, keep connection open
+//                 Err(_) => None,             // Error reading, will close connection
+//             }
+//         } else {
+//             None // Connection not found, will close it
+//         };
 
-        // Now process the request (no conflicting borrows)
-        match request_status {
-            Some(Ok(request_str)) => {
-                // TODO: INTEGRATION POINT - Replace this entire block with HTTP parsing
-                // 1. Parse the HTTP request using teammate's code:
-                //    let http_request = match HttpRequest::parse(&request_str) {
-                //        Ok(req) => req,
-                //        Err(_) => {
-                //            // Send 400 Bad Request and close connection
-                //            self.send_error_and_close(client_fd, 400, "Bad Request");
-                //            return Ok(());
-                //        }
-                //    };
-                //
-                // 2. Route the request based on config:
-                //    let response = self.route_request(&http_request)?;
-                //
-                // 3. Send the response:
-                //    if let Some(connection) = self.connections.get_mut(&client_fd) {
-                //        connection.send_response(response.as_bytes())?;
-                //    }
+//         // Now process the request (no conflicting borrows)
+//         match request_status {
+//             Some(Ok(request_str)) => {
+//                 // TODO: INTEGRATION POINT - Replace this entire block with HTTP parsing
+//                 // 1. Parse the HTTP request using teammate's code:
+//                 //    let http_request = match HttpRequest::parse(&request_str) {
+//                 //        Ok(req) => req,
+//                 //        Err(_) => {
+//                 //            // Send 400 Bad Request and close connection
+//                 //            self.send_error_and_close(client_fd, 400, "Bad Request");
+//                 //            return Ok(());
+//                 //        }
+//                 //    };
+//                 //
+//                 // 2. Route the request based on config:
+//                 //    let response = self.route_request(&http_request)?;
+//                 //
+//                 // 3. Send the response:
+//                 //    if let Some(connection) = self.connections.get_mut(&client_fd) {
+//                 //        connection.send_response(response.as_bytes())?;
+//                 //    }
 
-                // TEMPORARY: Simple response until HTTP parsing is ready
-                let response = self.create_simple_response();
+//                 // TEMPORARY: Simple response until HTTP parsing is ready
+//                 // let response = self.create_simple_response();
 
-                if let Some(connection) = self.connections.get_mut(&client_token) {
-                    println!(
-                        "Processing request from {} - RAW REQUEST: {}",
-                        connection.addr,
-                        request_str.lines().next().unwrap_or("")
-                    );
-                    connection.send_response(response.as_bytes())?;
+//                 // if let Some(connection) = self.connections.get_mut(&client_token) {
+//                 //     println!(
+//                 //         "Processing request from {} - RAW REQUEST: {}",
+//                 //         connection.addr,
+//                 //         request_str.lines().next().unwrap_or("")
+//                 //     );
+//                 //     connection.send_response(response.as_bytes())?;
+//                 // }
+
+//                 if let Some(connection) = self.connections.get_mut(&client_token) {
+//                 println!(
+//                 "Processing request from {} - RAW REQUEST: {}",
+//                 connection.addr,
+//                 request_str.lines().next().unwrap_or("")
+//                 );
+
+//                 // Create a proper 200 OK response with HTML body
+//                 let body = b"<html><body><h1>Hello from Localhost Server!</h1><p>Server is working!</p></body></html>".to_vec();
+//                 let response = HttpResponse::ok(body);
+
+//                 connection.send_response(&response.to_bytes())?;
+// }
+//             }
+//             Some(Err(_)) => {
+//                 // Bad request data - create error response outside the borrow
+//                 let body = "<html><body><h1>400 Bad Request</h1></body></html>";
+//                 let error_response = format!(
+//                     "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+//                     body.len(),
+//                     body
+//                 );
+
+//                 if let Some(connection) = self.connections.get_mut(&client_token) {
+//                     connection.send_response(error_response.as_bytes())?;
+//                 }
+//             }
+//             None => {
+//                 // Error reading or connection not found, will close below
+//             }
+//         }
+
+//         // Close connection after processing (HTTP/1.0 style for now)
+//         self.handle_connection_close(client_token);
+//         Ok(())
+//     }
+
+fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
+    // Read data from connection
+    let request_status = if let Some(connection) = self.connections.get_mut(&client_token) {
+        match connection.try_read() {
+            Ok(true) => Some(connection.get_request_string()), // request complete
+            Ok(false) => return Ok(()), // need more data
+            Err(_) => None,             // read error, will close connection
+        }
+    } else {
+        None // connection not found
+    };
+
+    // Process request
+    match request_status {
+        Some(Ok(request_str)) => {
+            // Parse the HTTP request
+            let http_request = match HttpRequest::parse(request_str.as_bytes()) {
+                Ok(req) => req,
+                Err(err_msg) => {
+                    // Invalid request → 400 Bad Request
+                    if let Some(conn) = self.connections.get_mut(&client_token) {
+                        let _ = HttpResponse::error(400, &format!("<html><body><h1>400 Bad Request</h1><p>{}</p></body></html>", err_msg));
+                        let response = HttpResponse::error(400, &format!("<html><body><h1>400 Bad Request</h1><p>{}</p></body></html>", err_msg));
+                        let _ = conn.send_response(&response.to_bytes());
+                    }
+                    self.handle_connection_close(client_token);
+                    return Ok(());
                 }
-            }
-            Some(Err(_)) => {
-                // Bad request data - create error response outside the borrow
-                let body = "<html><body><h1>400 Bad Request</h1></body></html>";
-                let error_response = format!(
-                    "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(),
-                    body
+            };
+
+            // Route request based on config (stub for now)
+            // TODO: implement route_request() for real static/CGI handling
+            let body = b"<html><body><h1>Hello from Localhost Server!</h1><p>Server is working!</p></body></html>";
+            let response = HttpResponse::ok(body, "text/html");
+
+            if let Some(conn) = self.connections.get_mut(&client_token) {
+                println!(
+                    "Processing request from {} - {} {}",
+                    conn.addr,
+                    http_request.method.as_str(),
+                    http_request.uri
                 );
-
-                if let Some(connection) = self.connections.get_mut(&client_token) {
-                    connection.send_response(error_response.as_bytes())?;
-                }
-            }
-            None => {
-                // Error reading or connection not found, will close below
+                conn.send_response(&response.to_bytes())?;
             }
         }
-
-        // Close connection after processing (HTTP/1.0 style for now)
-        self.handle_connection_close(client_token);
-        Ok(())
+        Some(Err(_)) => {
+            // Raw read error → 400 Bad Request
+            if let Some(conn) = self.connections.get_mut(&client_token) {
+                let response = HttpResponse::error(400, "<html><body><h1>400 Bad Request</h1></body></html>");
+                conn.send_response(&response.to_bytes())?;
+            }
+        }
+        None => {
+            // Connection not found or read error → just close
+        }
     }
+
+    // Close connection after processing
+    self.handle_connection_close(client_token);
+    Ok(())
+}
+
 
     /// Create a simple HTTP response (temporary - will be replaced with proper routing)
     fn create_simple_response(&self) -> String {
@@ -198,44 +277,75 @@ impl Server {
         )
     }
 
-    // TODO: INTEGRATION POINT - Add these methods when HTTP parsing is ready
-    //
-    // /// Route an HTTP request based on config and return appropriate response
-    // fn route_request(&self, request: &HttpRequest) -> Result<String, io::Error> {
-    //     // 1. Find matching server config based on Host header
-    //     // 2. Find matching route based on path and method
-    //     // 3. Handle different route types:
-    //     //    - Static files: use FileServer::serve_file()
-    //     //    - CGI: execute script and return output
-    //     //    - Redirects: return 301/302 response
-    //     //    - Upload: handle file upload to specified directory
-    //     // 4. Return HttpResponse::to_string()
-    // }
-    //
-    // /// Send error response and close connection
-    // fn send_error_and_close(&mut self, client_fd: RawFd, code: u16, message: &str) {
-    //     let response = HttpResponse::error(code, message).to_string();
-    //     if let Some(connection) = self.connections.get_mut(&client_fd) {
-    //         let _ = connection.send_response(response.as_bytes());
-    //     }
-    //     self.handle_connection_close(client_fd);
-    // }
+    // TODO: INTEGRATION POINT - Add these methods when HTTP parsing is ready 
+    /// Route an HTTP request and return an HttpResponse
+    pub fn route_request(&self, request: &HttpRequest) -> Result<HttpResponse, io::Error> {
+        // 1️⃣ Find matching server config based on Host header
+        let host_header = request.headers.get("host").map(|s| s.as_str()).unwrap_or("");
+        let server_config = self.config.servers.iter()
+            .find(|srv| srv.host == host_header)
+            .unwrap_or(&self.config.servers[0]); // default to first server
+
+        // 2️⃣ Find matching route
+        let route = server_config.routes.iter().find(|route| {
+            // Check path prefix match
+            request.uri.starts_with(&route.path)
+            // Check allowed method
+            && route.methods.as_ref().map_or(true, |methods| methods.iter().any(|m| m.eq_ignore_ascii_case(request.method.as_str())))
+        });
+
+        if let Some(route) = route {
+            // 3️⃣ Handle redirects
+            if let Some(target) = &route.redirect {
+                let response = HttpResponse::redirect(target);
+                return Ok(response);
+            }
+
+            // 4️⃣ Serve static files if root is set
+            if let Some(root) = &route.root {
+                // Compute file path
+                let mut file_path = &request.uri[route.path.len()..];
+                if file_path.is_empty() || file_path == "/" {
+                    file_path = route.index.as_deref().unwrap_or("index.html");
+                }
+
+                match FileServer::serve_file(root, file_path) {
+                    Ok((contents, mime_type)) => {
+                        let response = HttpResponse::ok(&contents, &mime_type);
+                        return Ok(response);
+                    }
+                    Err(err) => {
+                        // Map common errors to proper HTTP status
+                        let code = match err.kind() {
+                            io::ErrorKind::NotFound => 404,
+                            io::ErrorKind::PermissionDenied => 403,
+                            _ => 500,
+                        };
+                        return Ok(HttpResponse::error(code, &format!("{}", err)));
+                    }
+                }
+            }
+
+            // TODO: Placeholder for CGI handling (later)
+        }
+
+        // 5️⃣ No matching route → 404
+        Ok(HttpResponse::error(404, "Not Found"))
+    }
 
     /// Send an error response
     fn send_error_response(
-        &self,
-        connection: &mut ClientConnection,
-        code: u16,
-        message: &str,
-    ) -> Result<(), io::Error> {
-        let body = format!("<html><body><h1>{} {}</h1></body></html>", code, message);
-        let response = format!(
-            "HTTP/1.1 {} {}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            code, message, body.len(), body
-        );
-        connection.send_response(response.as_bytes())?;
-        Ok(())
-    }
+    &self,
+    connection: &mut ClientConnection,
+    code: u16,
+    message: &str,
+) -> Result<(), io::Error> {
+    let body = format!("<html><body><h1>{} {}</h1></body></html>", code, message);
+    let response = HttpResponse::error(code, &body);
+    connection.send_response(&response.to_bytes())?;
+    Ok(())
+}
+
 
     /// Clean up a connection that's being closed
     fn handle_connection_close(&mut self, client_token: Token) {
