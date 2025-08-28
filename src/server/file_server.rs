@@ -10,11 +10,20 @@ pub struct FileServer;
 impl FileServer {
     /// Serve a static file from the given root directory - Returns the file contents and MIME type
     pub fn serve_file(root: &str, path: &str) -> io::Result<(Vec<u8>, String)> {
+
+    let requested_path = if path == "/" || path.trim().is_empty() {
+        "index.html"
+    } else {
+        path
+    };
         
         // Security: prevent directory traversal attacks (e.g., ../etc/passwd) - For example, /images/../secret.txt would become secret.txt
-        let sanitized_path = Self::sanitize_path(path);
-        let full_path = PathBuf::from(root).join(&sanitized_path);
+        let sanitized_path = Self::sanitize_path(requested_path);
+        let mut full_path = PathBuf::from(root).join(&sanitized_path);
         
+         if full_path.is_dir() {
+        full_path = full_path.join("index.html");
+    }
         // Make sure we're not serving files outside the root directory
         if !Self::is_safe_path(&full_path, root) {
             return Err(io::Error::new(
@@ -40,15 +49,15 @@ impl FileServer {
         Ok((contents, mime_type))
     }
 
-    /// Clean up the path to prevent directory traversal
-    fn sanitize_path(path: &str) -> String {
-        // Remove leading slash and any "../" components
-        let path = path.trim_start_matches('/');
-        let components: Vec<&str> = path.split('/')
-            .filter(|component| !component.is_empty() && *component != "..")
-            .collect();
-        components.join("/")
-    }
+ fn sanitize_path(path: &str) -> String {
+    let path = path.trim_start_matches('/');
+    let components: Vec<&str> = path
+        .split('/')
+        .filter(|component| !component.is_empty() && *component != "..")
+        .collect();
+    components.join("/")
+}
+
 
     /// Check if the resolved path is within the allowed root directory
     fn is_safe_path(path: &Path, root: &str) -> bool {

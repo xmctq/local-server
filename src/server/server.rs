@@ -269,13 +269,11 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
     // TODO: INTEGRATION POINT - Add these methods when HTTP parsing is ready 
     /// Route an HTTP request and return an HttpResponse
     pub fn route_request(&self, request: &HttpRequest) -> Result<HttpResponse, io::Error> {
-        // 1️⃣ Find matching server config based on Host header
         let host_header = request.headers.get("host").map(|s| s.as_str()).unwrap_or("");
         let server_config = self.config.servers.iter()
             .find(|srv| srv.host == host_header)
             .unwrap_or(&self.config.servers[0]); // default to first server
 
-        // 2️⃣ Find matching route
         let route = server_config.routes.iter().find(|route| {
             // Check path prefix match
             request.uri.starts_with(&route.path)
@@ -284,13 +282,11 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
         });
 
         if let Some(route) = route {
-            // 3️⃣ Handle redirects
             if let Some(target) = &route.redirect {
                 let response = HttpResponse::redirect(target);
                 return Ok(response);
             }
 
-            // 4️⃣ Serve static files if root is set
             if let Some(root) = &route.root {
                 // Compute file path
                 let mut file_path = &request.uri[route.path.len()..];
@@ -318,7 +314,6 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
             // TODO: Placeholder for CGI handling (later)
         }
 
-        // 5️⃣ No matching route → 404
         Ok(HttpResponse::error(404, "Not Found"))
     }
 
