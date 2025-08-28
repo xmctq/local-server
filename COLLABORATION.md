@@ -7,15 +7,15 @@ localhost/
 ├── src/
 │   ├── main.rs          # Entry point
 │   ├── lib.rs           # Library exports
-│   ├── config/mod.rs    # Configuration parsing ✅ DONE
-│   ├── error/mod.rs     # Error handling ✅ DONE  
+│   ├── config/mod.rs    # Configuration parsing 
+│   ├── error/mod.rs     # Error handling   
 │   ├── http/
-│   │   ├── mod.rs       # HTTP types ✅ DONE
-│   │   ├── request.rs   # 🔄 TODO: Request parsing
+│   │   ├── mod.rs       # HTTP types 
+│   │   ├── request.rs   # 🔄 TODO: Request parsing (done)
 │   │   └── response.rs  # 🔄 TODO: Response building
-│   ├── server/mod.rs    # 🔄 TODO: Main server logic
-│   └── cgi/mod.rs       # 🔄 TODO: CGI execution
-├── config.json          # ✅ Example configuration
+│   ├── server/mod.rs    # 🔄 TODO: Main server logic(done;missing the request part)
+│   └── cgi/mod.rs       # 🔄 TODO: CGI execution (done)
+├── config.json          # Example configuration
 ├── www/                 # Static files directory
 └── tests/               # Test files
 ```
