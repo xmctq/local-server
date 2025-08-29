@@ -281,3 +281,34 @@ rm www/corrupt_test.txt
 ```
 **Expected:** 403 Forbidden (File permission denied)
 
+# Cookies test using Curl
+
+# 1. Test homepage
+curl -i http://127.0.0.1:8080/
+
+# 2. Try to access protected route (should get 401)
+curl -i http://127.0.0.1:8080/secret
+
+# 3. Get login form
+curl -i http://127.0.0.1:8080/login
+
+# 4. Login with credentials
+curl -i -X POST -d "username=admin&password=password123" \
+  -H "Content-Type: application/x-www-form-urlencoded" \
+  http://127.0.0.1:8080/login
+
+# 5. Access protected route with cookie (extract token from step 4)
+curl -i -H "Cookie: auth_token=YOUR_TOKEN_HERE" \
+  http://127.0.0.1:8080/secret
+
+# 6. Test protected dashboard
+curl -i -H "Cookie: auth_token=YOUR_TOKEN_HERE" \
+  http://127.0.0.1:8080/protected/dashboard
+
+# 7. Test logout functionality
+curl -i -H "Cookie: auth_token=YOUR_TOKEN_HERE" \
+  http://127.0.0.1:8080/logout
+
+# 8. Try to access protected route after logout (should get 401)
+curl -i -H "Cookie: auth_token=YOUR_TOKEN_HERE" \
+  http://127.0.0.1:8080/secret

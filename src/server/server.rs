@@ -4,6 +4,7 @@ use super::socket::SocketManager;
 use crate::config::Config;
 use crate::http::{HttpRequest, HttpResponse};
 use super::file_server::FileServer;
+use crate::auth;
 use mio::{Interest, Token};
 
 // TODO: INTEGRATION POINT - Add teammate's HTTP parsing imports here
@@ -20,6 +21,7 @@ pub struct Server {
     event_manager: EventManager,
     connections: HashMap<Token, ClientConnection>, // Active client connections
     listeners: Vec<TcpListener>,                   // Listen for new connections
+    auth_manager: auth::AuthManager,               // Authentication manager
 }
 
 impl Server {
@@ -33,6 +35,7 @@ impl Server {
             event_manager,
             connections: HashMap::new(),
             listeners: Vec::new(),
+            auth_manager: auth::AuthManager::new(),
         })
     }
 
@@ -120,90 +123,6 @@ impl Server {
         Ok(())
     }
 
-    /// Handle data from existing client connection
-//     fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
-//         // First, try to read data and get request if complete (without holding the borrow)
-//         let request_status = if let Some(connection) = self.connections.get_mut(&client_token) {
-//             match connection.try_read() {
-//                 Ok(true) => Some(connection.get_request_string()), // Request complete
-//                 Ok(false) => return Ok(()), // Need more data, keep connection open
-//                 Err(_) => None,             // Error reading, will close connection
-//             }
-//         } else {
-//             None // Connection not found, will close it
-//         };
-
-//         // Now process the request (no conflicting borrows)
-//         match request_status {
-//             Some(Ok(request_str)) => {
-//                 // TODO: INTEGRATION POINT - Replace this entire block with HTTP parsing
-//                 // 1. Parse the HTTP request using teammate's code:
-//                 //    let http_request = match HttpRequest::parse(&request_str) {
-//                 //        Ok(req) => req,
-//                 //        Err(_) => {
-//                 //            // Send 400 Bad Request and close connection
-//                 //            self.send_error_and_close(client_fd, 400, "Bad Request");
-//                 //            return Ok(());
-//                 //        }
-//                 //    };
-//                 //
-//                 // 2. Route the request based on config:
-//                 //    let response = self.route_request(&http_request)?;
-//                 //
-//                 // 3. Send the response:
-//                 //    if let Some(connection) = self.connections.get_mut(&client_fd) {
-//                 //        connection.send_response(response.as_bytes())?;
-//                 //    }
-
-//                 // TEMPORARY: Simple response until HTTP parsing is ready
-//                 // let response = self.create_simple_response();
-
-//                 // if let Some(connection) = self.connections.get_mut(&client_token) {
-//                 //     println!(
-//                 //         "Processing request from {} - RAW REQUEST: {}",
-//                 //         connection.addr,
-//                 //         request_str.lines().next().unwrap_or("")
-//                 //     );
-//                 //     connection.send_response(response.as_bytes())?;
-//                 // }
-
-//                 if let Some(connection) = self.connections.get_mut(&client_token) {
-//                 println!(
-//                 "Processing request from {} - RAW REQUEST: {}",
-//                 connection.addr,
-//                 request_str.lines().next().unwrap_or("")
-//                 );
-
-//                 // Create a proper 200 OK response with HTML body
-//                 let body = b"<html><body><h1>Hello from Localhost Server!</h1><p>Server is working!</p></body></html>".to_vec();
-//                 let response = HttpResponse::ok(body);
-
-//                 connection.send_response(&response.to_bytes())?;
-// }
-//             }
-//             Some(Err(_)) => {
-//                 // Bad request data - create error response outside the borrow
-//                 let body = "<html><body><h1>400 Bad Request</h1></body></html>";
-//                 let error_response = format!(
-//                     "HTTP/1.1 400 Bad Request\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-//                     body.len(),
-//                     body
-//                 );
-
-//                 if let Some(connection) = self.connections.get_mut(&client_token) {
-//                     connection.send_response(error_response.as_bytes())?;
-//                 }
-//             }
-//             None => {
-//                 // Error reading or connection not found, will close below
-//             }
-//         }
-
-//         // Close connection after processing (HTTP/1.0 style for now)
-//         self.handle_connection_close(client_token);
-//         Ok(())
-//     }
-
 fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
     // 1Read request data from connection
     let request_status = if let Some(connection) = self.connections.get_mut(&client_token) {
@@ -276,7 +195,41 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
 
     // TODO: INTEGRATION POINT - Add these methods when HTTP parsing is ready 
     /// Route an HTTP request and return an HttpResponse
-    pub fn route_request(&self, request: &HttpRequest) -> Result<HttpResponse, io::Error> {
+    pub fn route_request(&mut self, request: &HttpRequest) -> Result<HttpResponse, io::Error> {
+        // Handle authentication routes first
+        if request.uri == "/login" {
+            if request.method == crate::http::Method::GET {
+                return Ok(auth::AuthManager::serve_login_form());
+            } else if request.method == crate::http::Method::POST {
+                return Ok(self.auth_manager.handle_login(request));
+            } else {
+                return Ok(HttpResponse::error(405, "Method Not Allowed"));
+            }
+        }
+
+        // Handle logout route
+        if request.uri == "/logout" {
+            if request.method == crate::http::Method::GET || request.method == crate::http::Method::POST {
+                return Ok(self.auth_manager.handle_logout(request));
+            } else {
+                return Ok(HttpResponse::error(405, "Method Not Allowed"));
+            }
+        }
+
+        // Check if route requires authentication
+        let requires_auth = request.uri == "/secret" || request.uri.starts_with("/protected/");
+        
+        if requires_auth {
+            if !self.auth_manager.is_authorized(request) {
+                return Ok(HttpResponse::error(401, "Unauthorized"));
+            }
+        }
+
+        // Cleanup expired sessions periodically
+        self.auth_manager.cleanup_expired_sessions();
+
+        // Continue with normal routing logic
+        
         // First check if it's an unknown method
         if let crate::http::Method::Unknown(_) = request.method {
             // Check if there's a path match but method is unsupported (405 Method Not Allowed)
@@ -317,6 +270,68 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
             if let Some(target) = &route.redirect {
                 let response = HttpResponse::redirect(target);
                 return Ok(response);
+            }
+
+            // Handle special protected routes
+            if request.uri == "/secret" {
+                let body = r#"
+<!DOCTYPE html>
+<html>
+<head><title>Secret Page</title></head>
+<body>
+    <h1>🔒 Secret Page</h1>
+    <p>Congratulations! You are authenticated and can access this protected content.</p>
+    <p>This page is only accessible to logged-in users.</p>
+    <p><a href="/protected/dashboard">Visit Protected Dashboard</a></p>
+    <p><a href="/logout">🚪 Logout</a></p>
+</body>
+</html>"#.trim();
+                return Ok(HttpResponse::ok(body.as_bytes(), "text/html"));
+            }
+
+            if request.uri.starts_with("/protected/") {
+                let path_segment = &request.uri[11..]; // Remove "/protected/"
+                let body = match path_segment {
+                    "dashboard" => r#"
+<!DOCTYPE html>
+<html>
+<head><title>Protected Dashboard</title></head>
+<body>
+    <h1>📊 Protected Dashboard</h1>
+    <p>Welcome to your secure dashboard!</p>
+    <p>Only authenticated users can see this content.</p>
+    <ul>
+        <li><a href="/secret">Secret Page</a></li>
+        <li><a href="/protected/admin">Admin Panel</a></li>
+    </ul>
+    <p><a href="/logout">🚪 Logout</a></p>
+</body>
+</html>"#.trim(),
+                    "admin" => r#"
+<!DOCTYPE html>
+<html>
+<head><title>Admin Panel</title></head>
+<body>
+    <h1>⚙️ Admin Panel</h1>
+    <p>Administrative functions and settings.</p>
+    <p>This is a protected administrative area.</p>
+    <p><a href="/protected/dashboard">Back to Dashboard</a></p>
+    <p><a href="/logout">🚪 Logout</a></p>
+</body>
+</html>"#.trim(),
+                    _ => r#"
+<!DOCTYPE html>
+<html>
+<head><title>Protected Area</title></head>
+<body>
+    <h1>🔐 Protected Area</h1>
+    <p>You are in a protected section of the site.</p>
+    <p><a href="/protected/dashboard">Go to Dashboard</a></p>
+    <p><a href="/logout">🚪 Logout</a></p>
+</body>
+</html>"#.trim(),
+                };
+                return Ok(HttpResponse::ok(body.as_bytes(), "text/html"));
             }
 
             if let Some(root) = &route.root {

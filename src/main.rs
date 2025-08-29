@@ -3,6 +3,7 @@ mod error;
 mod http;
 mod server;
 mod cgi;
+mod auth;
 
 use std::env;
 use std::process;

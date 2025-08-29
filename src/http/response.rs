@@ -54,6 +54,7 @@ impl HttpResponse {
         // Map common status codes to HttpError
         let http_error = match code {
             400 => HttpError::BadRequest,
+            401 => HttpError::Unauthorized,
             403 => HttpError::Forbidden,
             404 => HttpError::NotFound,
             405 => HttpError::MethodNotAllowed,

@@ -4,6 +4,7 @@ use std::fmt;
 #[derive(Debug, Clone)]
 pub enum HttpError {
     BadRequest,
+    Unauthorized,
     Forbidden,
     NotFound,
     MethodNotAllowed,
@@ -17,6 +18,7 @@ impl HttpError {
     pub fn status_code(&self) -> u16 {
         match self {
             HttpError::BadRequest => 400,
+            HttpError::Unauthorized => 401,
             HttpError::Forbidden => 403,
             HttpError::NotFound => 404,
             HttpError::MethodNotAllowed => 405,
@@ -30,6 +32,7 @@ impl HttpError {
     pub fn reason_phrase(&self) -> &'static str {
         match self {
             HttpError::BadRequest => "Bad Request",
+            HttpError::Unauthorized => "Unauthorized",
             HttpError::Forbidden => "Forbidden",
             HttpError::NotFound => "Not Found",
             HttpError::MethodNotAllowed => "Method Not Allowed",
@@ -41,13 +44,26 @@ impl HttpError {
     }
 
     pub fn default_page(&self) -> String {
-        format!(
-            "<!DOCTYPE html>\n<html>\n<head>\n<title>{} {}</title>\n</head>\n<body>\n<h1>{} {}</h1>\n</body>\n</html>",
-            self.status_code(),
-            self.reason_phrase(),
-            self.status_code(),
-            self.reason_phrase()
-        )
+        match self {
+            HttpError::Unauthorized => {
+                format!(
+                    "<!DOCTYPE html>\n<html>\n<head>\n<title>{} {}</title>\n</head>\n<body>\n<h1>{} {}</h1>\n<p>You need to be logged in to access this resource.</p>\n<p><a href=\"/login\">Login</a></p>\n</body>\n</html>",
+                    self.status_code(),
+                    self.reason_phrase(),
+                    self.status_code(),
+                    self.reason_phrase()
+                )
+            }
+            _ => {
+                format!(
+                    "<!DOCTYPE html>\n<html>\n<head>\n<title>{} {}</title>\n</head>\n<body>\n<h1>{} {}</h1>\n</body>\n</html>",
+                    self.status_code(),
+                    self.reason_phrase(),
+                    self.status_code(),
+                    self.reason_phrase()
+                )
+            }
+        }
     }
 }
 

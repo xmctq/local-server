@@ -1,0 +1,301 @@
+use std::collections::HashMap;
+use std::time::{SystemTime, UNIX_EPOCH};
+use uuid::Uuid;
+use crate::http::{HttpRequest, HttpResponse};
+
+/// Session information
+#[derive(Debug, Clone)]
+pub struct Session {
+    pub token: String,
+    pub username: String,
+    pub created_at: u64,
+    pub expires_at: u64,
+}
+
+impl Session {
+    pub fn new(username: String) -> Self {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("Time went backwards")
+            .as_secs();
+        
+        Session {
+            token: Uuid::new_v4().to_string(),
+            username,
+            created_at: now,
+            expires_at: now + 300, // 5 minutes = 300 seconds
+        }
+    }
+
+    pub fn is_expired(&self) -> bool {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .expect("Time went backwards")
+            .as_secs();
+        
+        now > self.expires_at
+    }
+}
+
+/// Authentication manager
+pub struct AuthManager {
+    sessions: HashMap<String, Session>,
+    // Hardcoded credentials - in production, this would be a proper user store
+    users: HashMap<String, String>,
+}
+
+impl AuthManager {
+    pub fn new() -> Self {
+        let mut users = HashMap::new();
+        users.insert("admin".to_string(), "password123".to_string());
+        
+        AuthManager {
+            sessions: HashMap::new(),
+            users,
+        }
+    }
+
+    /// Parse login form data from request body
+    pub fn parse_login_form(body: &[u8]) -> HashMap<String, String> {
+        let mut form_data = HashMap::new();
+        
+        // Convert body to string
+        if let Ok(body_str) = std::str::from_utf8(body) {
+            // Parse application/x-www-form-urlencoded data
+            for pair in body_str.split('&') {
+                if let Some(eq_pos) = pair.find('=') {
+                    let key = &pair[..eq_pos];
+                    let value = &pair[eq_pos + 1..];
+                    
+                    // URL decode key and value
+                    if let (Ok(decoded_key), Ok(decoded_value)) = 
+                        (Self::url_decode(key), Self::url_decode(value)) {
+                        form_data.insert(decoded_key, decoded_value);
+                    }
+                }
+            }
+        }
+        
+        form_data
+    }
+
+    /// URL decode utility function
+    fn url_decode(input: &str) -> Result<String, String> {
+        let mut bytes = Vec::new();
+        let mut chars = input.chars().peekable();
+        
+        while let Some(ch) = chars.next() {
+            match ch {
+                '%' => {
+                    let hex: String = chars.by_ref().take(2).collect();
+                    if hex.len() == 2 {
+                        if let Ok(byte) = u8::from_str_radix(&hex, 16) {
+                            bytes.push(byte);
+                        } else {
+                            return Err("Invalid URL encoding: invalid hex sequence".to_string());
+                        }
+                    } else {
+                        return Err("Invalid URL encoding: incomplete hex sequence".to_string());
+                    }
+                }
+                '+' => bytes.push(b' '), // + becomes space in form data
+                _ => {
+                    let char_str = ch.to_string();
+                    bytes.extend_from_slice(char_str.as_bytes());
+                }
+            }
+        }
+        
+        String::from_utf8(bytes)
+            .map_err(|_| "Invalid URL encoding: result is not valid UTF-8".to_string())
+    }
+
+    /// Authenticate user and create session
+    pub fn authenticate(&mut self, username: &str, password: &str) -> Option<Session> {
+        if let Some(stored_password) = self.users.get(username) {
+            if stored_password == password {
+                let session = Session::new(username.to_string());
+                let token = session.token.clone();
+                self.sessions.insert(token.clone(), session.clone());
+                return Some(session);
+            }
+        }
+        None
+    }
+
+    /// Check if request is authorized
+    pub fn is_authorized(&mut self, request: &HttpRequest) -> bool {
+        let cookies = request.cookies();
+        
+        if let Some(token) = cookies.get("auth_token") {
+            if let Some(session) = self.sessions.get(token) {
+                if !session.is_expired() {
+                    return true;
+                } else {
+                    // Remove expired session
+                    self.sessions.remove(token);
+                }
+            }
+        }
+        
+        false
+    }
+
+    /// Clean up expired sessions
+    pub fn cleanup_expired_sessions(&mut self) {
+        self.sessions.retain(|_, session| !session.is_expired());
+    }
+
+    /// Handle logout - remove session and clear cookie
+    pub fn handle_logout(&mut self, request: &HttpRequest) -> HttpResponse {
+        // Get the token from cookies
+        let cookies = request.cookies();
+        if let Some(token) = cookies.get("auth_token") {
+            // Remove the session from our store
+            self.sessions.remove(token);
+        }
+
+        // Create logout response with cleared cookie
+        let body = r#"
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Logged Out</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 600px; margin: 50px auto; padding: 20px; text-align: center; }
+        .success-box { background-color: #d4edda; border: 1px solid #c3e6cb; padding: 20px; margin: 20px 0; border-radius: 5px; }
+        a { color: #007bff; text-decoration: none; }
+        a:hover { text-decoration: underline; }
+    </style>
+</head>
+<body>
+    <div class="success-box">
+        <h1>👋 Successfully Logged Out</h1>
+        <p>Your session has been terminated and your authentication token has been cleared.</p>
+    </div>
+    
+    <p><a href="/login">Login Again</a></p>
+</body>
+</html>"#.trim();
+
+        let mut response = HttpResponse::ok(body.as_bytes(), "text/html");
+        
+        // Clear the auth_token cookie by setting it to expire immediately
+        response.headers.insert(
+            "Set-Cookie".to_string(),
+            "auth_token=; Path=/; HttpOnly; Max-Age=0".to_string()
+        );
+        
+        response
+    }
+
+    /// Handle login POST request
+    pub fn handle_login(&mut self, request: &HttpRequest) -> HttpResponse {
+        if request.method != crate::http::Method::POST {
+            return HttpResponse::error(405, "Method Not Allowed");
+        }
+
+        let form_data = Self::parse_login_form(&request.body);
+        
+        let username = form_data.get("username").map(|s| s.as_str()).unwrap_or("");
+        let password = form_data.get("password").map(|s| s.as_str()).unwrap_or("");
+
+        if let Some(session) = self.authenticate(username, password) {
+            // Create successful login response with Set-Cookie header
+            let body = format!(r#"
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Login Successful</title>
+    <style>
+        body {{ font-family: Arial, sans-serif; max-width: 600px; margin: 50px auto; padding: 20px; }}
+        .token-box {{ background-color: #f8f9fa; border: 1px solid #dee2e6; padding: 15px; margin: 20px 0; border-radius: 5px; }}
+        .token {{ font-family: monospace; background-color: #e9ecef; padding: 5px; word-break: break-all; }}
+        a {{ color: #007bff; text-decoration: none; }}
+        a:hover {{ text-decoration: underline; }}
+    </style>
+</head>
+<body>
+    <h1>✅ Login Successful!</h1>
+    <p>Welcome, <strong>{}</strong>!</p>
+    
+    <div class="token-box">
+        <h3>🔑 Your Authentication Token:</h3>
+        <p class="token">{}</p>
+        <p><small>This token is valid for 5 minutes and is automatically set as a cookie.</small></p>
+    </div>
+    
+    <h3>🔐 Test Protected Pages:</h3>
+    <ul>
+        <li><a href="/secret">Access Secret Page</a></li>
+        <li><a href="/protected/dashboard">Access Protected Dashboard</a></li>
+        <li><a href="/protected/admin">Access Admin Panel</a></li>
+    </ul>
+    
+    <p><a href="/logout">🚪 Logout</a></p>
+</body>
+</html>"#, username, session.token).trim().to_string();
+
+            let mut response = HttpResponse::ok(body.as_bytes(), "text/html");
+            
+            // Add Set-Cookie header
+            response.headers.insert(
+                "Set-Cookie".to_string(),
+                format!("auth_token={}; Path=/; HttpOnly; Max-Age=300", session.token)
+            );
+            
+            response
+        } else {
+            // Login failed
+            let body = r#"
+<!DOCTYPE html>
+<html>
+<head><title>Login Failed</title></head>
+<body>
+    <h1>Login Failed</h1>
+    <p>Invalid username or password.</p>
+    <p><a href="/login">Try Again</a></p>
+</body>
+</html>"#.trim();
+
+            HttpResponse::error(401, "Unauthorized").body = body.as_bytes().to_vec();
+            HttpResponse::error(401, "Unauthorized")
+        }
+    }
+
+    /// Serve login form
+    pub fn serve_login_form() -> HttpResponse {
+        let body = r#"
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Login</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 400px; margin: 50px auto; padding: 20px; }
+        .form-group { margin-bottom: 15px; }
+        label { display: block; margin-bottom: 5px; }
+        input[type="text"], input[type="password"] { width: 100%; padding: 8px; border: 1px solid #ddd; }
+        button { background-color: #007bff; color: white; padding: 10px 20px; border: none; cursor: pointer; }
+        button:hover { background-color: #0056b3; }
+    </style>
+</head>
+<body>
+    <h1>Login</h1>
+    <form method="POST" action="/login">
+        <div class="form-group">
+            <label for="username">Username:</label>
+            <input type="text" id="username" name="username" required>
+        </div>
+        <div class="form-group">
+            <label for="password">Password:</label>
+            <input type="password" id="password" name="password" required>
+        </div>
+        <button type="submit">Login</button>
+    </form>
+    <p><small>Use username: <strong>admin</strong>, password: <strong>password123</strong></small></p>
+</body>
+</html>"#.trim();
+
+        HttpResponse::ok(body.as_bytes(), "text/html")
+    }
+}
