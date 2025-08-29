@@ -196,11 +196,15 @@ impl AuthManager {
         }
 
         let form_data = Self::parse_login_form(&request.body);
+        println!("📝 Login form data: {:?}", form_data);
         
         let username = form_data.get("username").map(|s| s.as_str()).unwrap_or("");
         let password = form_data.get("password").map(|s| s.as_str()).unwrap_or("");
+        
+        println!("🔍 Login attempt - Username: '{}', Password length: {}", username, password.len());
 
         if let Some(session) = self.authenticate(username, password) {
+            println!("✅ Authentication successful for user: {}", username);
             // Create successful login response with Set-Cookie header
             let body = format!(r#"
 <!DOCTYPE html>
@@ -246,6 +250,7 @@ impl AuthManager {
             
             response
         } else {
+            println!("❌ Authentication failed for user: '{}' with password length: {}", username, password.len());
             // Login failed
             let body = r#"
 <!DOCTYPE html>
@@ -258,8 +263,10 @@ impl AuthManager {
 </body>
 </html>"#.trim();
 
-            HttpResponse::error(401, "Unauthorized").body = body.as_bytes().to_vec();
-            HttpResponse::error(401, "Unauthorized")
+            let mut response = HttpResponse::error(401, "Unauthorized");
+            response.body = body.as_bytes().to_vec();
+            response.headers.insert("Content-Length".to_string(), body.len().to_string());
+            response
         }
     }
 
