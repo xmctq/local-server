@@ -1,10 +1,10 @@
 // TODO: Implement HTTP response building
 // - Status codes and reason phrases
-// - Header management  
+// - Header management
 // - Body handling (static files, CGI output, error pages)
 // - Cookie setting
-
 use super::Headers;
+use crate::error::HttpError;
 
 /// Represents an HTTP response
 #[derive(Debug, Clone)]
@@ -17,18 +17,19 @@ pub struct HttpResponse {
 }
 
 impl HttpResponse {
-    /// Create a new response. If `reason_phrase` is `None`, we use the standard phrase.
-    pub fn new(status_code: u16, reason_phrase: Option<String>, body: Vec<u8>) -> Self {
+    /// Create a new response from HttpError
+    pub fn from_error(error: HttpError) -> Self {
         let mut headers = Headers::new();
-        headers.insert("content-length".into(), body.len().to_string());
-        headers.insert("connection".into(), "close".into());
+        headers.insert("Content-Type".into(), "text/html".into());
+        headers.insert("Content-Length".into(), error.default_page().len().to_string());
+        headers.insert("Connection".into(), "close".into());
 
         HttpResponse {
             version: "HTTP/1.1".to_string(),
-            status_code,
-            reason_phrase: reason_phrase.unwrap_or_else(|| reason_phrase_for(status_code).to_string()),
+            status_code: error.status_code(),
+            reason_phrase: error.reason_phrase().to_string(),
             headers,
-            body,
+            body: error.default_page().into_bytes(),
         }
     }
 
@@ -48,24 +49,25 @@ impl HttpResponse {
         }
     }
 
-    /// Convenience: error response with text body
- pub fn error(code: u16, message: &str) -> Self {
-        let body = format!("<html><body><h1>{} {}</h1></body></html>", code, message);
-        let mut headers = Headers::new();
-        headers.insert("Content-Type".into(), "text/html".into());
-        headers.insert("Content-Length".into(), body.len().to_string());
-        headers.insert("Connection".into(), "close".into());
+    /// Convenience: error response with HTML body
+    pub fn error(code: u16, _message: &str) -> Self {
+        // Map common status codes to HttpError
+        let http_error = match code {
+            400 => HttpError::BadRequest,
+            403 => HttpError::Forbidden,
+            404 => HttpError::NotFound,
+            405 => HttpError::MethodNotAllowed,
+            413 => HttpError::PayloadTooLarge,
+            414 => HttpError::UriTooLong,
+            500 => HttpError::InternalServerError,
+            501 => HttpError::NotImplemented,
+            _ => HttpError::InternalServerError, // Default for unknown codes
+        };
 
-        HttpResponse {
-            version: "HTTP/1.1".into(),
-            status_code: code,
-            reason_phrase: message.into(),
-            headers,
-            body: body.into_bytes(),
-        }
+        Self::from_error(http_error)
     }
 
-        pub fn redirect(location: &str) -> Self {
+    pub fn redirect(location: &str) -> Self {
         let mut headers = Headers::new();
         headers.insert("Location".into(), location.into());
         headers.insert("Connection".into(), "close".into());
@@ -79,8 +81,42 @@ impl HttpResponse {
         }
     }
 
+    /// HEAD response - same as GET but with no body
+    pub fn head(mime_type: &str, content_length: usize) -> Self {
+        let mut headers = Headers::new();
+        headers.insert("Content-Type".into(), mime_type.into());
+        headers.insert("Content-Length".into(), content_length.to_string());
+        headers.insert("Connection".into(), "close".into());
+
+        HttpResponse {
+            version: "HTTP/1.1".into(),
+            status_code: 200,
+            reason_phrase: "OK".into(),
+            headers,
+            body: Vec::new(), // HEAD responses have no body
+        }
+    }
+
+    /// OPTIONS response for CORS and method discovery
+    pub fn options_response() -> Self {
+        let mut headers = Headers::new();
+        headers.insert("Allow".into(), "GET, POST, PUT, DELETE, HEAD, OPTIONS".into());
+        headers.insert("Access-Control-Allow-Methods".into(), "GET, POST, PUT, DELETE, HEAD, OPTIONS".into());
+        headers.insert("Access-Control-Allow-Origin".into(), "*".into());
+        headers.insert("Content-Length".into(), "0".into());
+        headers.insert("Connection".into(), "close".into());
+
+        HttpResponse {
+            version: "HTTP/1.1".into(),
+            status_code: 200,
+            reason_phrase: "OK".into(),
+            headers,
+            body: Vec::new(),
+        }
+    }
+
     /// Serialize to bytes for sending over TCP
-   pub fn to_bytes(&self) -> Vec<u8> {
+    pub fn to_bytes(&self) -> Vec<u8> {
         let mut response = format!(
             "{} {} {}\r\n",
             self.version, self.status_code, self.reason_phrase
@@ -91,31 +127,9 @@ impl HttpResponse {
         }
 
         response.push_str("\r\n"); // header/body separator
+
         let mut bytes = response.into_bytes();
         bytes.extend_from_slice(&self.body);
         bytes
-    }
-}
-
-/// Map standard HTTP status codes to reason phrases
-fn reason_phrase_for(code: u16) -> &'static str {
-    match code {
-        200 => "OK",
-        201 => "Created",
-        202 => "Accepted",
-        204 => "No Content",
-        301 => "Moved Permanently",
-        302 => "Found",
-        304 => "Not Modified",
-        400 => "Bad Request",
-        401 => "Unauthorized",
-        403 => "Forbidden",
-        404 => "Not Found",
-        405 => "Method Not Allowed",
-        413 => "Payload Too Large",
-        500 => "Internal Server Error",
-        501 => "Not Implemented",
-        503 => "Service Unavailable",
-        _ => "Unknown",
     }
 }

@@ -235,10 +235,18 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
                 }
             }
             Err(err_msg) => {
-                // ❌ Bad request → 400
+                // Different error codes based on the error type
+                let (status_code, status_message) = if err_msg.contains("directory traversal") {
+                    (403, "Forbidden")
+                } else if err_msg.contains("URI too long") {
+                    (414, "URI Too Long")
+                } else {
+                    (400, "Bad Request")
+                };
+                
                 println!("Failed to parse HTTP request: {}", err_msg);
                 if let Some(connection) = self.connections.get_mut(&client_token) {
-                    let response = HttpResponse::error(400, "Bad Request");
+                    let response = HttpResponse::error(status_code, status_message);
                     connection.send_response(&response.to_bytes())?;
                 }
             }
@@ -269,6 +277,25 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
     // TODO: INTEGRATION POINT - Add these methods when HTTP parsing is ready 
     /// Route an HTTP request and return an HttpResponse
     pub fn route_request(&self, request: &HttpRequest) -> Result<HttpResponse, io::Error> {
+        // First check if it's an unknown method
+        if let crate::http::Method::Unknown(_) = request.method {
+            // Check if there's a path match but method is unsupported (405 Method Not Allowed)
+            let host_header = request.headers.get("host").map(|s| s.as_str()).unwrap_or("");
+            let server_config = self.config.servers.iter()
+                .find(|srv| srv.host == host_header)
+                .unwrap_or(&self.config.servers[0]);
+            
+            let path_matches = server_config.routes.iter().any(|route| {
+                request.uri.starts_with(&route.path)
+            });
+            
+            if path_matches {
+                return Ok(HttpResponse::error(405, "Method Not Allowed"));
+            } else {
+                return Ok(HttpResponse::error(404, "Not Found"));
+            }
+        }
+
         let host_header = request.headers.get("host").map(|s| s.as_str()).unwrap_or("");
         let server_config = self.config.servers.iter()
             .find(|srv| srv.host == host_header)
@@ -281,6 +308,11 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
             && route.methods.as_ref().map_or(true, |methods| methods.iter().any(|m| m.eq_ignore_ascii_case(request.method.as_str())))
         });
 
+        // Check if there's a path match but method mismatch (for 405 Method Not Allowed)
+        let path_matches = server_config.routes.iter().any(|route| {
+            request.uri.starts_with(&route.path)
+        });
+
         if let Some(route) = route {
             if let Some(target) = &route.redirect {
                 let response = HttpResponse::redirect(target);
@@ -288,30 +320,104 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
             }
 
             if let Some(root) = &route.root {
-                // Compute file path
-                let mut file_path = &request.uri[route.path.len()..];
-                if file_path.is_empty() || file_path == "/" {
-                    file_path = route.index.as_deref().unwrap_or("index.html");
-                }
+                // Handle different HTTP methods appropriately
+                match request.method {
+                    crate::http::Method::GET | crate::http::Method::HEAD => {
+                        // Compute file path
+                        let mut file_path = &request.uri[route.path.len()..];
+                        if file_path.is_empty() || file_path == "/" {
+                            file_path = route.index.as_deref().unwrap_or("index.html");
+                        }
 
-                match FileServer::serve_file(root, file_path) {
-                    Ok((contents, mime_type)) => {
-                        let response = HttpResponse::ok(&contents, &mime_type);
-                        return Ok(response);
+                        match FileServer::serve_file(root, file_path) {
+                            Ok((contents, mime_type, _status_code)) => {
+                                let response = if request.method == crate::http::Method::HEAD {
+                                    // HEAD should return headers only, no body
+                                    HttpResponse::head(&mime_type, contents.len())
+                                } else {
+                                    HttpResponse::ok(&contents, &mime_type)
+                                };
+                                return Ok(response);
+                            }
+                            Err(err) => {
+                                // Map common errors to proper HTTP status
+                                let code = match err.kind() {
+                                    io::ErrorKind::NotFound => 404,
+                                    io::ErrorKind::PermissionDenied => 403,
+                                    io::ErrorKind::InvalidInput => {
+                                        // Check if it's a URI too long error
+                                        if err.to_string().contains("URI too long") {
+                                            414
+                                        } else {
+                                            400
+                                        }
+                                    },
+                                    _ => 500, // All other errors map to 500 Internal Server Error
+                                };
+                                let message = err.to_string(); 
+                                return Ok(HttpResponse::error(code, &message));
+                            }
+                        }
                     }
-                    Err(err) => {
-                        // Map common errors to proper HTTP status
-                        let code = match err.kind() {
-                            io::ErrorKind::NotFound => 404,
-                            io::ErrorKind::PermissionDenied => 403,
-                            _ => 500,
-                        };
-                        return Ok(HttpResponse::error(code, &format!("{}", err)));
+                    crate::http::Method::POST => {
+                        // Handle POST requests (file upload, form submission, etc.)
+                        // For now, treat POST like GET for static files
+                        let mut file_path = &request.uri[route.path.len()..];
+                        if file_path.is_empty() || file_path == "/" {
+                            file_path = route.index.as_deref().unwrap_or("index.html");
+                        }
+
+                        match FileServer::serve_file(root, file_path) {
+                            Ok((contents, mime_type, _status_code)) => {
+                                let response = HttpResponse::ok(&contents, &mime_type);
+                                return Ok(response);
+                            }
+                            Err(err) => {
+                                let code = match err.kind() {
+                                    io::ErrorKind::NotFound => 404,
+                                    io::ErrorKind::PermissionDenied => 403,
+                                    io::ErrorKind::InvalidInput => {
+                                        // Check if it's a URI too long error
+                                        if err.to_string().contains("URI too long") {
+                                            414
+                                        } else {
+                                            400
+                                        }
+                                    },
+                                    _ => 500,
+                                };
+                                let message = err.to_string(); 
+                                return Ok(HttpResponse::error(code, &message));
+                            }
+                        }
+                    }
+                    crate::http::Method::PUT => {
+                        // Handle PUT requests (file upload/replacement)
+                        // For now, return 501 Not Implemented
+                        return Ok(HttpResponse::error(501, "PUT method not yet implemented"));
+                    }
+                    crate::http::Method::DELETE => {
+                        // Handle DELETE requests (file deletion)
+                        // For now, return 501 Not Implemented
+                        return Ok(HttpResponse::error(501, "DELETE method not yet implemented"));
+                    }
+                    crate::http::Method::OPTIONS => {
+                        // Handle OPTIONS requests (CORS preflight, method discovery)
+                        return Ok(HttpResponse::options_response());
+                    }
+                    crate::http::Method::Unknown(_) => {
+                        // This should not reach here as we handle Unknown methods earlier
+                        return Ok(HttpResponse::error(405, "Method Not Allowed"));
                     }
                 }
             }
 
             // TODO: Placeholder for CGI handling (later)
+        }
+
+        // If path matches but method doesn't, return 405 Method Not Allowed
+        if path_matches {
+            return Ok(HttpResponse::error(405, "Method Not Allowed"));
         }
 
         Ok(HttpResponse::error(404, "Not Found"))

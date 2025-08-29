@@ -1,5 +1,5 @@
-use std::fs; // for file operations
-use std::path::{Path, PathBuf}; // path manipulation
+use std::fs;
+use std::path::{Path, PathBuf};
 use std::io;
 
 /// Handles static file serving
@@ -8,61 +8,154 @@ use std::io;
 pub struct FileServer;
 
 impl FileServer {
-    /// Serve a static file from the given root directory - Returns the file contents and MIME type
-    pub fn serve_file(root: &str, path: &str) -> io::Result<(Vec<u8>, String)> {
-
-    let requested_path = if path == "/" || path.trim().is_empty() {
-        "index.html"
-    } else {
-        path
-    };
-        
-        // Security: prevent directory traversal attacks (e.g., ../etc/passwd) - For example, /images/../secret.txt would become secret.txt
-        let sanitized_path = Self::sanitize_path(requested_path);
-        let mut full_path = PathBuf::from(root).join(&sanitized_path);
-        
-         if full_path.is_dir() {
-        full_path = full_path.join("index.html");
-    }
-        // Make sure we're not serving files outside the root directory
-        if !Self::is_safe_path(&full_path, root) {
+    /// Serve a static file from the given root directory
+    /// Returns (file contents, MIME type, HTTP status code)
+    pub fn serve_file(root: &str, path: &str) -> io::Result<(Vec<u8>, String, u16)> {
+        // Check for path traversal BEFORE any other processing
+        if path.contains("..") {
             return Err(io::Error::new(
                 io::ErrorKind::PermissionDenied,
-                "Path traversal attempt blocked"
+                "Path traversal attempt",
             ));
         }
 
-        // Check if file exists and is actually a file (not a directory)
-        if !full_path.is_file() {
+        // Check if path is too long (100 character limit after root)
+        if path.len() > 100 {
             return Err(io::Error::new(
-                io::ErrorKind::NotFound,
-                "File not found or is a directory"
+                io::ErrorKind::InvalidInput,
+                "URI too long - path exceeds 100 character limit",
             ));
         }
 
-        // Read file contents
-        let contents = fs::read(&full_path)?;
+        // Default to index.html for root
+        let requested_path = if path == "/" || path.trim().is_empty() {
+            "index.html"
+        } else {
+            path
+        };
+
+        let sanitized_path = Self::sanitize_path(requested_path);
+        let mut full_path = PathBuf::from(root).join(&sanitized_path);
+
+        // First check if root directory exists and is accessible
+        let root_path = Path::new(root);
+        if !root_path.exists() {
+            return Err(io::Error::new(io::ErrorKind::Other, "Root directory does not exist"));
+        }
         
-        // Determine MIME type based on file extension
+        // Try to access root directory - this will fail with PermissionDenied if we can't read it
+        match root_path.read_dir() {
+            Err(e) => match e.kind() {
+                io::ErrorKind::PermissionDenied => {
+                    return Err(io::Error::new(io::ErrorKind::Other, "Cannot access root directory"));
+                },
+                _ => {
+                    return Err(io::Error::new(io::ErrorKind::Other, "Root directory access error"));
+                }
+            },
+            Ok(_) => {} // Root directory is accessible
+        }
+
+        // Check if target path exists
+        if !full_path.exists() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "File not found"));
+        }
+
+        // If directory, append index.html
+        if full_path.is_dir() {
+            full_path = full_path.join("index.html");
+            if !full_path.exists() {
+                return Err(io::Error::new(io::ErrorKind::NotFound, "Index file not found"));
+            }
+        }
+
+        // Double-check path safety (403) - this is a safety net
+        if !Self::is_safe_path(&full_path, root) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "403 Forbidden"));
+        }
+
+        // Ensure it's a file and check additional file properties
+        if !full_path.is_file() {
+            return Err(io::Error::new(io::ErrorKind::NotFound, "Not a file"));
+        }
+
+        // Check file metadata for additional validation
+        let metadata = match fs::metadata(&full_path) {
+            Ok(meta) => meta,
+            Err(e) => match e.kind() {
+                io::ErrorKind::PermissionDenied => {
+                    return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Cannot access file metadata"));
+                },
+                _ => {
+                    return Err(io::Error::new(io::ErrorKind::Other, "File metadata error"));
+                }
+            }
+        };
+
+        // Check if file is too large before attempting to read
+        let file_size = metadata.len();
+        let size_limit = 100 * 1024 * 1024; // 100MB limit
+        if file_size > size_limit {
+            return Err(io::Error::new(
+                io::ErrorKind::Other, 
+                format!("File too large ({} bytes) - refusing to serve (limit: {} bytes)", file_size, size_limit)
+            ));
+        }
+
+        // Read file contents - this can generate various errors
+        let contents = match fs::read(&full_path) {
+            Ok(data) => data,
+            Err(e) => match e.kind() {
+                io::ErrorKind::PermissionDenied => {
+                    return Err(io::Error::new(io::ErrorKind::PermissionDenied, "File permission denied"));
+                },
+                io::ErrorKind::NotFound => {
+                    return Err(io::Error::new(io::ErrorKind::NotFound, "File not found during read"));
+                },
+                io::ErrorKind::InvalidData => {
+                    // This can happen with corrupted files or invalid unicode
+                    return Err(io::Error::new(io::ErrorKind::Other, "File contains invalid data"));
+                },
+                io::ErrorKind::OutOfMemory => {
+                    return Err(io::Error::new(io::ErrorKind::Other, "Server out of memory"));
+                },
+                _ => {
+                    return Err(io::Error::new(io::ErrorKind::Other, "File read error"));
+                }
+            }
+        };
+
+        // Determine MIME type
         let mime_type = Self::get_mime_type(&full_path);
-        
-        Ok((contents, mime_type))
+
+        // Additional validation for text files to catch encoding issues
+        if mime_type.starts_with("text/") || mime_type == "application/javascript" || mime_type == "application/json" {
+            // Try to validate UTF-8 for text files
+            if let Err(_) = std::str::from_utf8(&contents) {
+                // If it's supposed to be text but isn't valid UTF-8, it might be corrupted
+                return Err(io::Error::new(
+                    io::ErrorKind::Other, 
+                    "Text file contains invalid UTF-8 encoding"
+                ));
+            }
+        }
+
+        Ok((contents, mime_type, 200))
     }
 
- fn sanitize_path(path: &str) -> String {
-    let path = path.trim_start_matches('/');
-    let components: Vec<&str> = path
-        .split('/')
-        .filter(|component| !component.is_empty() && *component != "..")
-        .collect();
-    components.join("/")
-}
-
+    fn sanitize_path(path: &str) -> String {
+        let path = path.trim_start_matches('/');
+        let components: Vec<&str> = path
+            .split('/')
+            .filter(|component| !component.is_empty()) // Only filter empty components, not ".."
+            .collect();
+        components.join("/")
+    }
 
     /// Check if the resolved path is within the allowed root directory
     fn is_safe_path(path: &Path, root: &str) -> bool {
         // .canonicalize() resolves the absolute path
-        match (path.canonicalize(), Path::new(root).canonicalize()) { 
+        match (path.canonicalize(), Path::new(root).canonicalize()) {
             (Ok(resolved_path), Ok(resolved_root)) => {
                 resolved_path.starts_with(resolved_root)
             }

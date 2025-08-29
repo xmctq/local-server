@@ -14,6 +14,7 @@ pub enum Method {
     HEAD,
     PUT,
     OPTIONS,
+    Unknown(String), // For methods we don't support but are syntactically valid
 }
 
 impl Method {
@@ -25,11 +26,18 @@ impl Method {
             "HEAD" => Some(Method::HEAD),
             "PUT" => Some(Method::PUT),
             "OPTIONS" => Some(Method::OPTIONS),
-            _ => None,
+            _ => {
+                // Check if it's a valid HTTP method name (letters only, reasonable length)
+                if s.chars().all(|c| c.is_ascii_alphabetic()) && s.len() <= 20 && !s.is_empty() {
+                    Some(Method::Unknown(s.to_uppercase()))
+                } else {
+                    None // Invalid method syntax
+                }
+            }
         }
     }
 
-    pub fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &str {
         match self {
             Method::GET => "GET",
             Method::POST => "POST",
@@ -37,6 +45,7 @@ impl Method {
             Method::HEAD => "HEAD",
             Method::PUT => "PUT",
             Method::OPTIONS => "OPTIONS",
+            Method::Unknown(method) => method,
         }
     }
 }

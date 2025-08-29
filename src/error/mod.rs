@@ -7,8 +7,10 @@ pub enum HttpError {
     Forbidden,
     NotFound,
     MethodNotAllowed,
+    UriTooLong,
     PayloadTooLarge,
     InternalServerError,
+    NotImplemented,
 }
 
 impl HttpError {
@@ -18,8 +20,10 @@ impl HttpError {
             HttpError::Forbidden => 403,
             HttpError::NotFound => 404,
             HttpError::MethodNotAllowed => 405,
+            HttpError::UriTooLong => 414,
             HttpError::PayloadTooLarge => 413,
             HttpError::InternalServerError => 500,
+            HttpError::NotImplemented => 501,
         }
     }
 
@@ -29,8 +33,10 @@ impl HttpError {
             HttpError::Forbidden => "Forbidden",
             HttpError::NotFound => "Not Found",
             HttpError::MethodNotAllowed => "Method Not Allowed",
+            HttpError::UriTooLong => "URI Too Long",
             HttpError::PayloadTooLarge => "Payload Too Large",
             HttpError::InternalServerError => "Internal Server Error",
+            HttpError::NotImplemented => "Not Implemented",
         }
     }
 
