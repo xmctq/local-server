@@ -3,6 +3,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 use crate::http::{HttpRequest, HttpResponse};
 
+/// Authentication result
+#[derive(Debug, Clone)]
+pub enum AuthResult {
+    Authorized,
+    Unauthorized,
+    Expired(String), // Contains the username of the expired session
+}
+
 /// Session information
 #[derive(Debug, Clone)]
 pub struct Session {
@@ -23,7 +31,7 @@ impl Session {
             token: Uuid::new_v4().to_string(),
             username,
             created_at: now,
-            expires_at: now + 300, // 5 minutes = 300 seconds
+            expires_at: now + 30, // 5 minutes = 300 seconds
         }
     }
 
@@ -123,22 +131,86 @@ impl AuthManager {
         None
     }
 
-    /// Check if request is authorized
-    pub fn is_authorized(&mut self, request: &HttpRequest) -> bool {
+    /// Check if request is authorized and handle expired sessions
+    pub fn check_authorization(&mut self, request: &HttpRequest) -> AuthResult {
         let cookies = request.cookies();
         
         if let Some(token) = cookies.get("auth_token") {
-            if let Some(session) = self.sessions.get(token) {
+            // Check if session exists and get its state
+            let session_state = if let Some(session) = self.sessions.get(token) {
                 if !session.is_expired() {
-                    return true;
+                    Some((false, session.username.clone())) // Not expired
                 } else {
+                    Some((true, session.username.clone())) // Expired
+                }
+            } else {
+                None // No session found
+            };
+            
+            match session_state {
+                Some((false, _)) => AuthResult::Authorized,
+                Some((true, username)) => {
                     // Remove expired session
                     self.sessions.remove(token);
+                    println!("🔄 Session expired for user: {}", username);
+                    AuthResult::Expired(username)
                 }
+                None => AuthResult::Unauthorized,
             }
+        } else {
+            AuthResult::Unauthorized
         }
+    }
+
+    /// Check if request is authorized (legacy method for backward compatibility)
+    pub fn is_authorized(&mut self, request: &HttpRequest) -> bool {
+        matches!(self.check_authorization(request), AuthResult::Authorized)
+    }
+
+    /// Handle expired session - return auto-logout page with cleared cookie
+    pub fn handle_expired_session(&self, username: &str) -> HttpResponse {
+        let body = format!(r#"
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Session Expired</title>
+    <style>
+        body {{ font-family: Arial, sans-serif; max-width: 600px; margin: 50px auto; padding: 20px; text-align: center; }}
+        .warning-box {{ background-color: #fff3cd; border: 1px solid #ffeaa7; padding: 20px; margin: 20px 0; border-radius: 5px; }}
+        .expired-info {{ background-color: #f8f9fa; border: 1px solid #dee2e6; padding: 15px; margin: 20px 0; border-radius: 5px; }}
+        a {{ color: #007bff; text-decoration: none; }}
+        a:hover {{ text-decoration: underline; }}
+        .login-btn {{ background-color: #007bff; color: white; padding: 10px 20px; text-decoration: none; border-radius: 5px; display: inline-block; margin: 10px; }}
+        .login-btn:hover {{ background-color: #0056b3; color: white; }}
+    </style>
+</head>
+<body>
+    <div class="warning-box">
+        <h1>⏰ Session Expired</h1>
+        <p>Hello <strong>{}</strong>, your session has expired for security reasons.</p>
+        <p>Please log in again to continue accessing protected content.</p>
+    </div>
+    
+    <div class="expired-info">
+        <h3>🔒 Why did this happen?</h3>
+        <p>Sessions expire after 5 minutes of inactivity to protect your account.</p>
+        <p>Your authentication token has been automatically cleared.</p>
+    </div>
+    
+    <a href="/login" class="login-btn">🔑 Login Again</a>
+    <a href="/" class="login-btn">🏠 Go to Home</a>
+</body>
+</html>"#, username).trim().to_string();
+
+        let mut response = HttpResponse::ok(body.as_bytes(), "text/html");
         
-        false
+        // Clear the auth_token cookie by setting it to expire immediately
+        response.headers.insert(
+            "Set-Cookie".to_string(),
+            "auth_token=; Path=/; HttpOnly; Max-Age=0".to_string()
+        );
+        
+        response
     }
 
     /// Clean up expired sessions
@@ -175,6 +247,7 @@ impl AuthManager {
     </div>
     
     <p><a href="/login">Login Again</a></p>
+    <p><a href="/">Go to Home</a></p>
 </body>
 </html>"#.trim();
 

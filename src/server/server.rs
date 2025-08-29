@@ -220,8 +220,18 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
         let requires_auth = request.uri == "/secret" || request.uri.starts_with("/protected/");
         
         if requires_auth {
-            if !self.auth_manager.is_authorized(request) {
-                return Ok(HttpResponse::error(401, "Unauthorized"));
+            match self.auth_manager.check_authorization(request) {
+                crate::auth::AuthResult::Authorized => {
+                    // Continue with normal processing
+                }
+                crate::auth::AuthResult::Expired(username) => {
+                    // Session expired - return auto-logout page
+                    return Ok(self.auth_manager.handle_expired_session(&username));
+                }
+                crate::auth::AuthResult::Unauthorized => {
+                    // No valid session - return 401
+                    return Ok(HttpResponse::error(401, "Unauthorized"));
+                }
             }
         }
 
@@ -455,7 +465,7 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
     /// Clean up a connection that's being closed
     fn handle_connection_close(&mut self, client_token: Token) {
         if let Some(mut connection) = self.connections.remove(&client_token) {
-            println!("❌ Closing connection token: {}", client_token.0);
+            // println!("🔄 Request completed, closing connection token: {}", client_token.0);
             let _ = self.event_manager.deregister(&mut connection.stream);
             // TcpStream will be dropped automatically when ClientConnection is dropped
         }
