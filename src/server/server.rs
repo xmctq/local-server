@@ -289,11 +289,11 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
 <html>
 <head><title>Secret Page</title></head>
 <body>
-    <h1>🔒 Secret Page</h1>
+    <h1> Secret Page</h1>
     <p>Congratulations! You are authenticated and can access this protected content.</p>
     <p>This page is only accessible to logged-in users.</p>
     <p><a href="/protected/dashboard">Visit Protected Dashboard</a></p>
-    <p><a href="/logout">🚪 Logout</a></p>
+    <p><a href="/logout"> Logout</a></p>
 </body>
 </html>"#.trim();
                 return Ok(HttpResponse::ok(body.as_bytes(), "text/html"));
@@ -307,14 +307,14 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
 <html>
 <head><title>Protected Dashboard</title></head>
 <body>
-    <h1>📊 Protected Dashboard</h1>
+    <h1> Protected Dashboard</h1>
     <p>Welcome to your secure dashboard!</p>
     <p>Only authenticated users can see this content.</p>
     <ul>
         <li><a href="/secret">Secret Page</a></li>
         <li><a href="/protected/admin">Admin Panel</a></li>
     </ul>
-    <p><a href="/logout">🚪 Logout</a></p>
+    <p><a href="/logout"> Logout</a></p>
 </body>
 </html>"#.trim(),
                     "admin" => r#"
@@ -322,11 +322,11 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
 <html>
 <head><title>Admin Panel</title></head>
 <body>
-    <h1>⚙️ Admin Panel</h1>
+    <h1>Admin Panel</h1>
     <p>Administrative functions and settings.</p>
     <p>This is a protected administrative area.</p>
     <p><a href="/protected/dashboard">Back to Dashboard</a></p>
-    <p><a href="/logout">🚪 Logout</a></p>
+    <p><a href="/logout">Logout</a></p>
 </body>
 </html>"#.trim(),
                     _ => r#"
@@ -334,10 +334,10 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
 <html>
 <head><title>Protected Area</title></head>
 <body>
-    <h1>🔐 Protected Area</h1>
+    <h1> Protected Area</h1>
     <p>You are in a protected section of the site.</p>
     <p><a href="/protected/dashboard">Go to Dashboard</a></p>
-    <p><a href="/logout">🚪 Logout</a></p>
+    <p><a href="/logout"> Logout</a></p>
 </body>
 </html>"#.trim(),
                 };
