@@ -418,13 +418,70 @@ fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
                     }
                     crate::http::Method::PUT => {
                         // Handle PUT requests (file upload/replacement)
-                        // For now, return 501 Not Implemented
-                        return Ok(HttpResponse::error(501, "PUT method not yet implemented"));
+                        let mut file_path = &request.uri[route.path.len()..];
+                        if file_path.is_empty() || file_path == "/" {
+                            file_path = route.index.as_deref().unwrap_or("index.html");
+                        }
+                        let full_path = std::path::Path::new(route.root.as_deref().unwrap_or("www")).join(file_path.trim_start_matches('/'));
+                        use std::fs::OpenOptions;
+                        use std::io::Write;
+                        let mut status_code = 200;
+                        let mut created = false;
+                        if !full_path.exists() {
+                            status_code = 201; // Created
+                            created = true;
+                        }
+                        match OpenOptions::new().write(true).create(true).truncate(true).open(&full_path) {
+                            Ok(mut file) => {
+                                if let Err(e) = file.write_all(&request.body) {
+                                    return Ok(HttpResponse::error(500, "Failed to write file"));
+                                }
+                                let msg = if created { "File created" } else { "File replaced" };
+                                let mut response = HttpResponse::ok(msg.as_bytes(), "text/plain");
+                                response.status_code = status_code;
+                                return Ok(response);
+                            },
+                            Err(e) => {
+                                use std::io::ErrorKind;
+                                let code = match e.kind() {
+                                    ErrorKind::PermissionDenied => 403,
+                                    _ => 500,
+                                };
+                                let msg = match code {
+                                    403 => "Permission denied",
+                                    _ => "Internal server error",
+                                };
+                                return Ok(HttpResponse::error(code, msg));
+                            }
+                        }
                     }
                     crate::http::Method::DELETE => {
                         // Handle DELETE requests (file deletion)
-                        // For now, return 501 Not Implemented
-                        return Ok(HttpResponse::error(501, "DELETE method not yet implemented"));
+                        // Compute file path
+                        let mut file_path = &request.uri[route.path.len()..];
+                        if file_path.is_empty() || file_path == "/" {
+                            file_path = route.index.as_deref().unwrap_or("index.html");
+                        }
+                        let full_path = std::path::Path::new(route.root.as_deref().unwrap_or("www")).join(file_path.trim_start_matches('/'));
+                        match std::fs::remove_file(&full_path) {
+                            Ok(_) => {
+                                return Ok(HttpResponse::ok(b"File deleted", "text/plain"));
+                            },
+                            Err(e) => {
+                                use std::io::ErrorKind;
+                                let code = match e.kind() {
+                                    ErrorKind::NotFound => 404,
+                                    ErrorKind::PermissionDenied => 403,
+                                    _ => 500,
+                                };
+                                let msg = match code {
+                                    404 => "File not found",
+                                    403 => "Permission denied",
+                                    _ => "Internal server error",
+                                };
+                                return Ok(HttpResponse::error(code, msg));
+                            }
+                        }
                     }
                     crate::http::Method::OPTIONS => {
                         // Handle OPTIONS requests (CORS preflight, method discovery)

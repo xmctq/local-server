@@ -61,7 +61,6 @@ impl HttpResponse {
             413 => HttpError::PayloadTooLarge,
             414 => HttpError::UriTooLong,
             500 => HttpError::InternalServerError,
-            501 => HttpError::NotImplemented,
             _ => HttpError::InternalServerError, // Default for unknown codes
         };
 
