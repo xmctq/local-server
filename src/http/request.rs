@@ -1,4 +1,4 @@
-// TODO: Implement HTTP request parsing
+// Implement HTTP request parsing
 // - Parse request line (method, URI, HTTP version)  (done)
 // - Parse headers (done)
 // - Handle query parameters (done)

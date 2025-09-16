@@ -1,16 +1,18 @@
-// TODO: Implement the main server logic
+// ✓ Implement the main server logic
 // ✓ Single-threaded event loop using mio (cross-platform)
 // ✓ Handle multiple servers on different ports  
 // ✓ Non-blocking I/O for all operations
 // - Request timeout handling
 // ✓ Static file serving
-// - Route matching and handling
+// ✓ Route matching and handling
+// ✓ CGI integration
 
 mod socket;
 mod connection;
 mod event_manager;
 mod file_server;
 mod server;
+mod routing;
 
 // Export the main Server struct for use by main.rs
 pub use server::Server;

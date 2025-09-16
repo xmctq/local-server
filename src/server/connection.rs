@@ -1,6 +1,7 @@
 use mio::net::TcpStream;
 use std::net::SocketAddr;
 use std::io::{self, Read, Write};
+use std::time::Instant;
 
 const BUFFER_SIZE: usize = 4096; // 4KB buffer size
 
@@ -11,6 +12,8 @@ pub struct ClientConnection {
     pub buffer: Vec<u8>,
     pub bytes_read: usize, // track how many bytes we've read
     pub request_complete: bool, // flag to indicate if we've read a full HTTP request
+    pub created_at: Instant, // timestamp for timeout handling
+    pub requests_handled: u32, // count of requests handled on this connection
 }
 
 impl ClientConnection {
@@ -23,7 +26,14 @@ impl ClientConnection {
             buffer: Vec::with_capacity(BUFFER_SIZE), // Create a new empty vector, but pre-allocate memory for size elements
             bytes_read: 0,
             request_complete: false,
+            created_at: Instant::now(),
+            requests_handled: 0,
         })
+    }
+
+    /// Check if this connection has timed out
+    pub fn is_timed_out(&self, timeout_secs: u64) -> bool {
+        self.created_at.elapsed().as_secs() > timeout_secs
     }
 
     /// Try to read more data from the client

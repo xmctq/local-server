@@ -1,0 +1,420 @@
+use crate::auth::{AuthManager, AuthResult};
+use crate::cgi::{CgiHandler, parse_cgi_output};
+use crate::config::Config;
+use crate::http::{HttpRequest, HttpResponse, Method};
+use crate::server::file_server::FileServer;
+use std::io;
+use std::net::SocketAddr;
+
+/// Route an HTTP request and return an HttpResponse
+/// This is extracted from server.rs to reduce file size
+pub fn route_request(
+    request: &HttpRequest,
+    client_addr: &SocketAddr,
+    config: &Config,
+    auth_manager: &mut AuthManager,
+    cgi_handler: &mut CgiHandler,
+) -> Result<HttpResponse, io::Error> {
+    // Handle authentication routes first
+    if request.uri == "/login" {
+        if request.method == Method::GET {
+            return Ok(AuthManager::serve_login_form());
+        } else if request.method == Method::POST {
+            return Ok(auth_manager.handle_login(request));
+        } else {
+            return Ok(HttpResponse::error(405, "Method Not Allowed"));
+        }
+    }
+
+    // Handle logout route
+    if request.uri == "/logout" {
+        if request.method == Method::GET || request.method == Method::POST {
+            return Ok(auth_manager.handle_logout(request));
+        } else {
+            return Ok(HttpResponse::error(405, "Method Not Allowed"));
+        }
+    }
+
+    // Check if route requires authentication
+    let requires_auth = request.uri == "/secret" || request.uri.starts_with("/protected/");
+    
+    if requires_auth {
+        match auth_manager.check_authorization(request) {
+            AuthResult::Authorized => {
+                // Continue with normal processing
+            }
+            AuthResult::Expired(username) => {
+                // Session expired - return auto-logout page
+                return Ok(auth_manager.handle_expired_session(&username));
+            }
+            AuthResult::Unauthorized => {
+                // No valid session - return 401
+                return Ok(HttpResponse::error(401, "Unauthorized"));
+            }
+        }
+    }
+
+    // Cleanup expired sessions periodically
+    auth_manager.cleanup_expired_sessions();
+
+    // Continue with normal routing logic
+    
+    // First check if it's an unknown method
+    if let Method::Unknown(_) = request.method {
+        // Check if there's a path match but method is unsupported (405 Method Not Allowed)
+        let host_header = request
+            .headers
+            .get("host")
+            .map(|s| s.as_str())
+            .unwrap_or("");
+        let server_config = config
+            .servers
+            .iter()
+            .find(|srv| srv.host == host_header)
+            .unwrap_or(&config.servers[0]);
+
+        let path_matches = server_config
+            .routes
+            .iter()
+            .any(|route| request.uri.starts_with(&route.path));
+
+        if path_matches {
+            return Ok(HttpResponse::error(405, "Method Not Allowed"));
+        } else {
+            return Ok(HttpResponse::error(404, "Not Found"));
+        }
+    }
+
+    let host_header = request
+        .headers
+        .get("host")
+        .map(|s| s.as_str())
+        .unwrap_or("");
+    let server_config = config
+        .servers
+        .iter()
+        .find(|srv| srv.host == host_header)
+        .unwrap_or(&config.servers[0]); // default to first server
+
+    let route = server_config.routes.iter().find(|route| {
+        // Check path prefix match
+        request.uri.starts_with(&route.path)
+        // Check allowed method
+        && route.methods.as_ref().map_or(true, |methods| methods.iter().any(|m| m.eq_ignore_ascii_case(request.method.as_str())))
+    });
+
+    // Check if there's a path match but method mismatch (for 405 Method Not Allowed)
+    let path_matches = server_config
+        .routes
+        .iter()
+        .any(|route| request.uri.starts_with(&route.path));
+
+    if let Some(route) = route {
+        if let Some(target) = &route.redirect {
+            let response = HttpResponse::redirect(target);
+            return Ok(response);
+        }
+
+        // Handle special protected routes
+        if request.uri == "/secret" {
+            let body = r#"
+<!DOCTYPE html>
+<html>
+<head><title>Secret Page</title></head>
+<body>
+    <h1> Secret Page</h1>
+    <p>Congratulations! You are authenticated and can access this protected content.</p>
+    <p>This page is only accessible to logged-in users.</p>
+    <p><a href="/protected/dashboard">Visit Protected Dashboard</a></p>
+    <p><a href="/logout"> Logout</a></p>
+</body>
+</html>"#
+                .trim();
+            return Ok(HttpResponse::ok(body.as_bytes(), "text/html"));
+        }
+
+        if request.uri.starts_with("/protected/") {
+            let path_segment = &request.uri[11..]; // Remove "/protected/"
+            let body = match path_segment {
+                "dashboard" => r#"
+<!DOCTYPE html>
+<html>
+<head><title>Protected Dashboard</title></head>
+<body>
+    <h1> Protected Dashboard</h1>
+    <p>Welcome to your secure dashboard!</p>
+    <p>Only authenticated users can see this content.</p>
+    <ul>
+        <li><a href="/secret">Secret Page</a></li>
+        <li><a href="/protected/admin">Admin Panel</a></li>
+    </ul>
+    <p><a href="/logout"> Logout</a></p>
+</body>
+</html>"#
+                    .trim(),
+                "admin" => r#"
+<!DOCTYPE html>
+<html>
+<head><title>Admin Panel</title></head>
+<body>
+    <h1>Admin Panel</h1>
+    <p>Administrative functions and settings.</p>
+    <p>This is a protected administrative area.</p>
+    <p><a href="/protected/dashboard">Back to Dashboard</a></p>
+    <p><a href="/logout">Logout</a></p>
+</body>
+</html>"#
+                    .trim(),
+                _ => r#"
+<!DOCTYPE html>
+<html>
+<head><title>Protected Area</title></head>
+<body>
+    <h1> Protected Area</h1>
+    <p>You are in a protected section of the site.</p>
+    <p><a href="/protected/dashboard">Go to Dashboard</a></p>
+    <p><a href="/logout"> Logout</a></p>
+</body>
+</html>"#
+                    .trim(),
+            };
+            return Ok(HttpResponse::ok(body.as_bytes(), "text/html"));
+        }
+
+        if let Some(root) = &route.root {
+            // Handle different HTTP methods appropriately
+            match request.method {
+                Method::GET | Method::HEAD => {
+                    // Compute file path
+                    let mut file_path = &request.uri[route.path.len()..];
+                    if file_path.is_empty() || file_path == "/" {
+                        file_path = route.index.as_deref().unwrap_or("index.html");
+                    }
+
+                    match FileServer::serve_file(root, file_path) {
+                        Ok((contents, mime_type, _status_code)) => {
+                            let response = if request.method == Method::HEAD {
+                                // HEAD should return headers only, no body
+                                HttpResponse::head(&mime_type, contents.len())
+                            } else {
+                                HttpResponse::ok(&contents, &mime_type)
+                            };
+                            return Ok(response);
+                        }
+                        Err(err) => {
+                            // Map common errors to proper HTTP status
+                            let code = match err.kind() {
+                                io::ErrorKind::NotFound => 404,
+                                io::ErrorKind::PermissionDenied => 403,
+                                io::ErrorKind::InvalidInput => {
+                                    // Check if it's a URI too long error
+                                    if err.to_string().contains("URI too long") {
+                                        414
+                                    } else {
+                                        400
+                                    }
+                                }
+                                _ => 500, // All other errors map to 500 Internal Server Error
+                            };
+                            let message = err.to_string();
+                            return Ok(HttpResponse::error(code, &message));
+                        }
+                    }
+                }
+                Method::POST => {
+                    // Handle POST requests (file upload, form submission, etc.)
+                    // For now, treat POST like GET for static files
+                    let mut file_path = &request.uri[route.path.len()..];
+                    if file_path.is_empty() || file_path == "/" {
+                        file_path = route.index.as_deref().unwrap_or("index.html");
+                    }
+
+                    match FileServer::serve_file(root, file_path) {
+                        Ok((contents, mime_type, _status_code)) => {
+                            let response = HttpResponse::ok(&contents, &mime_type);
+                            return Ok(response);
+                        }
+                        Err(err) => {
+                            let code = match err.kind() {
+                                io::ErrorKind::NotFound => 404,
+                                io::ErrorKind::PermissionDenied => 403,
+                                io::ErrorKind::InvalidInput => {
+                                    // Check if it's a URI too long error
+                                    if err.to_string().contains("URI too long") {
+                                        414
+                                    } else {
+                                        400
+                                    }
+                                }
+                                _ => 500,
+                            };
+                            let message = err.to_string();
+                            return Ok(HttpResponse::error(code, &message));
+                        }
+                    }
+                }
+                Method::PUT => {
+                    // Handle PUT requests (file upload/replacement)
+                    let mut file_path = &request.uri[route.path.len()..];
+                    if file_path.is_empty() || file_path == "/" {
+                        file_path = route.index.as_deref().unwrap_or("index.html");
+                    }
+                    let full_path = std::path::Path::new(route.root.as_deref().unwrap_or("www"))
+                        .join(file_path.trim_start_matches('/'));
+                    use std::fs::OpenOptions;
+                    use std::io::Write;
+                    let mut status_code = 200;
+                    let mut created = false;
+                    if !full_path.exists() {
+                        status_code = 201; // Created
+                        created = true;
+                    }
+                    match OpenOptions::new()
+                        .write(true)
+                        .create(true)
+                        .truncate(true)
+                        .open(&full_path)
+                    {
+                        Ok(mut file) => {
+                            if let Err(_e) = file.write_all(&request.body) {
+                                return Ok(HttpResponse::error(500, "Failed to write file"));
+                            }
+                            let msg = if created {
+                                "File created"
+                            } else {
+                                "File replaced"
+                            };
+                            let mut response = HttpResponse::ok(msg.as_bytes(), "text/plain");
+                            response.status_code = status_code;
+                            return Ok(response);
+                        }
+                        Err(e) => {
+                            use std::io::ErrorKind;
+                            let code = match e.kind() {
+                                ErrorKind::PermissionDenied => 403,
+                                _ => 500,
+                            };
+                            let msg = match code {
+                                403 => "Permission denied",
+                                _ => "Internal server error",
+                            };
+                            return Ok(HttpResponse::error(code, msg));
+                        }
+                    }
+                }
+                Method::DELETE => {
+                    // Handle DELETE requests (file deletion)
+                    // Compute file path
+                    let mut file_path = &request.uri[route.path.len()..];
+                    if file_path.is_empty() || file_path == "/" {
+                        file_path = route.index.as_deref().unwrap_or("index.html");
+                    }
+                    let full_path = std::path::Path::new(route.root.as_deref().unwrap_or("www"))
+                        .join(file_path.trim_start_matches('/'));
+                    match std::fs::remove_file(&full_path) {
+                        Ok(_) => {
+                            return Ok(HttpResponse::ok(b"File deleted", "text/plain"));
+                        }
+                        Err(e) => {
+                            use std::io::ErrorKind;
+                            let code = match e.kind() {
+                                ErrorKind::NotFound => 404,
+                                ErrorKind::PermissionDenied => 403,
+                                _ => 500,
+                            };
+                            let msg = match code {
+                                404 => "File not found",
+                                403 => "Permission denied",
+                                _ => "Internal server error",
+                            };
+                            return Ok(HttpResponse::error(code, msg));
+                        }
+                    }
+                }
+                Method::OPTIONS => {
+                    // Handle OPTIONS requests (CORS preflight, method discovery)
+                    return Ok(HttpResponse::options_response());
+                }
+                Method::Unknown(_) => {
+                    // This should not reach here as we handle Unknown methods earlier
+                    return Ok(HttpResponse::error(405, "Method Not Allowed"));
+                }
+            }
+        }
+
+        // Handle CGI execution if configured
+        if let (Some(cgi_extension), Some(_cgi_path)) = (&route.cgi_extension, &route.cgi_path) {
+            // Check if the requested file has the CGI extension
+            let mut file_path = &request.uri[route.path.len()..]; // Extract the file path from the URI by removing the route prefix
+            if file_path.is_empty() || file_path == "/" {
+                file_path = route.index.as_deref().unwrap_or("index.html"); // Default to index if no file specified
+            }
+
+            // CGI File Extension Check - only execute if the file has the configured CGI extension
+            if file_path.ends_with(&format!(".{}", cgi_extension)) {
+                // Get the CGI root directory (from config) or default to "cgi-bin"
+                let script_path = std::path::Path::new(
+                    &route.root.as_ref().unwrap_or(&"cgi-bin".to_string()),
+                )
+                .join(file_path.trim_start_matches('/')); // Combine root + file path, removing leading "/" to prevent path issues
+
+                // Verify the CGI script file actually exists before trying to execute it
+                if script_path.exists() {
+                    let query_string = request
+                        .uri
+                        .find('?') // Find the position of the '?' character in the URI and extract the query string
+                        .map(|pos| &request.uri[pos + 1..])
+                        .unwrap_or("");
+
+                    // Extract content type for POST requests - CGI needs to know MIME type of incoming data
+                    let content_type = request
+                        .headers
+                        .get("content-type")
+                        .map(|s| s.as_str())
+                        .unwrap_or("text/plain"); // default to text/plain if not provided
+
+                    // Extract server info
+                    let default_host = "localhost:8080".to_string();
+                    let host_header = request
+                        .headers
+                        .get("host")
+                        .unwrap_or(&default_host);
+                    let parts: Vec<&str> = host_header.split(':').collect();
+                    let server_name = parts[0];
+                    let server_port = parts.get(1).and_then(|p| p.parse().ok()).unwrap_or(80);
+
+                    // Execute the CGI script
+                    match cgi_handler.execute_simple(
+                        script_path.to_string_lossy().to_string(), // convert path to String for CGI execution
+                        request.method.as_str(),
+                        query_string,
+                        content_type,
+                        request.body.clone(),
+                        server_name,
+                        server_port,
+                        &client_addr.ip().to_string(), // Real client IP address (not hardcoded)
+                    ) {
+                        // Handle CGI output or errors
+                        Ok(cgi_output) => {
+                            // Parse CGI output (headers + body)
+                            return Ok(parse_cgi_output(cgi_output));
+                        }
+                        Err(err) => {
+                            println!("CGI execution failed: {}", err);
+                            return Ok(HttpResponse::error(500, "CGI execution failed"));
+                        }
+                    }
+                } else {
+                    return Ok(HttpResponse::error(404, "CGI script not found"));
+                }
+            }
+        }
+    }
+
+    // If path matches but method doesn't, return 405 Method Not Allowed
+    if path_matches {
+        return Ok(HttpResponse::error(405, "Method Not Allowed"));
+    }
+
+    Ok(HttpResponse::error(404, "Not Found"))
+}
