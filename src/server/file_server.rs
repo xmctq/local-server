@@ -2,15 +2,26 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::io;
 
-/// Handles static file serving
+/// Handles static file serving and directory listing
 /// ✓ INTEGRATION POINT - This is called from routing.rs route_request() method
 /// when serving static files from routes with "root" config
 pub struct FileServer;
 
 impl FileServer {
-    /// Serve a static file from the given root directory
+    /// Serve a static file or directory listing from the given root directory
     /// Returns (file contents, MIME type, HTTP status code)
     pub fn serve_file(root: &str, path: &str) -> io::Result<(Vec<u8>, String, u16)> {
+        Self::serve_file_with_options(root, path, false, "index.html")
+    }
+
+    /// Serve a static file or directory listing with configurable options
+    /// Returns (file contents, MIME type, HTTP status code)
+    pub fn serve_file_with_options(
+        root: &str,
+        path: &str,
+        allow_directory_listing: bool,
+        index_file: &str
+    ) -> io::Result<(Vec<u8>, String, u16)> {
         // Check for path traversal BEFORE any other processing
         if path.contains("..") {
             return Err(io::Error::new(
@@ -61,11 +72,19 @@ impl FileServer {
             return Err(io::Error::new(io::ErrorKind::NotFound, "File not found"));
         }
 
-        // If directory, append index.html
+        // Handle directory requests
         if full_path.is_dir() {
-            full_path = full_path.join("index.html");
-            if !full_path.exists() {
-                return Err(io::Error::new(io::ErrorKind::NotFound, "Index file not found"));
+            // Try to serve index file first
+            let index_path = full_path.join(index_file);
+            if index_path.exists() && index_path.is_file() {
+                full_path = index_path;
+            } else if allow_directory_listing {
+                // Generate directory listing
+                let listing_html = Self::generate_directory_listing(&full_path, path)?;
+                return Ok((listing_html.into_bytes(), "text/html".to_string(), 200));
+            } else {
+                // No index file and directory listing disabled
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Directory access forbidden"));
             }
         }
 
@@ -180,10 +199,167 @@ impl FileServer {
         }
     }
 
-    /// Check if a directory should show listings
-    pub fn should_show_directory_listing(_path: &str) -> bool {
-        // For now, never show directory listings for security
-        // This can be made configurable later based on route config
-        false
+    /// Generate HTML directory listing
+    fn generate_directory_listing(dir_path: &Path, request_path: &str) -> io::Result<String> {
+        let entries = fs::read_dir(dir_path)?;
+        let dir_name = request_path.trim_end_matches('/');
+        let display_name = if dir_name.is_empty() { "/" } else { dir_name };
+
+        let mut html = format!(
+            r#"<!DOCTYPE html>
+<html>
+<head>
+    <title>Directory listing for {}</title>
+    <style>
+        body {{ font-family: Arial, sans-serif; margin: 40px; }}
+        h1 {{ color: #333; }}
+        table {{ border-collapse: collapse; width: 100%; }}
+        th, td {{ border: 1px solid #ddd; padding: 8px; text-align: left; }}
+        th {{ background-color: #f2f2f2; }}
+        a {{ text-decoration: none; color: #0066cc; }}
+        a:hover {{ text-decoration: underline; }}
+        .parent {{ color: #666; }}
+    </style>
+</head>
+<body>
+    <h1>Directory listing for {}</h1>
+    <table>
+        <thead>
+            <tr>
+                <th>Name</th>
+                <th>Type</th>
+                <th>Size</th>
+                <th>Last Modified</th>
+            </tr>
+        </thead>
+        <tbody>"#,
+            display_name, display_name
+        );
+
+        // Add parent directory link if not at root
+        if !request_path.is_empty() && request_path != "/" {
+            let parent_path = if request_path.contains('/') {
+                let mut parts: Vec<&str> = request_path.trim_end_matches('/').split('/').collect();
+                parts.pop();
+                if parts.is_empty() {
+                    "/".to_string()
+                } else {
+                    format!("{}/", parts.join("/"))
+                }
+            } else {
+                "/".to_string()
+            };
+
+            html.push_str(&format!(
+                r#"            <tr class="parent">
+                <td><a href="{}">..</a></td>
+                <td>Directory</td>
+                <td>-</td>
+                <td>-</td>
+            </tr>"#,
+                parent_path
+            ));
+        }
+
+        // Collect and sort directory entries
+        let mut file_entries = Vec::new();
+        let mut dir_entries = Vec::new();
+
+        for entry in entries {
+            let entry = entry?;
+            let file_name = entry.file_name().to_string_lossy().to_string();
+            let file_path = entry.path();
+
+            // Skip hidden files
+            if file_name.starts_with('.') {
+                continue;
+            }
+
+            let metadata = entry.metadata()?;
+            let modified = metadata.modified()
+                .map(|time| {
+                    let duration = time.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+                    let timestamp = duration.as_secs();
+                    let datetime = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(timestamp);
+                    format!("{:?}", datetime).split('.').next().unwrap_or("").to_string()
+                })
+                .unwrap_or_else(|_| "-".to_string());
+
+            let request_dir = request_path.trim_end_matches('/');
+            let href = if request_dir.is_empty() {
+                format!("/{}", file_name)
+            } else {
+                format!("{}/{}", request_dir, file_name)
+            };
+
+            if file_path.is_dir() {
+                dir_entries.push((file_name, href, "-".to_string(), modified));
+            } else {
+                let size = Self::format_file_size(metadata.len());
+                file_entries.push((file_name, href, size, modified));
+            }
+        }
+
+        // Sort entries alphabetically
+        dir_entries.sort_by(|a, b| a.0.cmp(&b.0));
+        file_entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+        // Add directories first
+        for (name, href, size, modified) in dir_entries {
+            html.push_str(&format!(
+                r#"            <tr>
+                <td><a href="{}">{}/</a></td>
+                <td>Directory</td>
+                <td>{}</td>
+                <td>{}</td>
+            </tr>"#,
+                href, name, size, modified
+            ));
+        }
+
+        // Add files
+        for (name, href, size, modified) in file_entries {
+            html.push_str(&format!(
+                r#"            <tr>
+                <td><a href="{}">{}</a></td>
+                <td>File</td>
+                <td>{}</td>
+                <td>{}</td>
+            </tr>"#,
+                href, name, size, modified
+            ));
+        }
+
+        html.push_str(
+            r#"        </tbody>
+    </table>
+</body>
+</html>"#
+        );
+
+        Ok(html)
+    }
+
+    /// Format file size in human-readable format
+    fn format_file_size(size: u64) -> String {
+        const UNITS: &[&str] = &["B", "KB", "MB", "GB", "TB"];
+        let mut size = size as f64;
+        let mut unit_index = 0;
+
+        while size >= 1024.0 && unit_index < UNITS.len() - 1 {
+            size /= 1024.0;
+            unit_index += 1;
+        }
+
+        if unit_index == 0 {
+            format!("{} {}", size as u64, UNITS[unit_index])
+        } else {
+            format!("{:.1} {}", size, UNITS[unit_index])
+        }
+    }
+
+    /// Check if a directory should show listings (updated to use route config)
+    pub fn should_show_directory_listing(route_config: Option<bool>) -> bool {
+        route_config.unwrap_or(false)
     }
 }

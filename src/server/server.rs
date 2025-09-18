@@ -244,28 +244,6 @@ impl Server {
         Ok(())
     }
 
-    /// Create a simple HTTP response (temporary - will be replaced with proper routing)
-    fn create_simple_response(&self) -> String {
-        let body = "<html><body><h1>Hello from Localhost Server!</h1><p>Server is working!</p></body></html>";
-        format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-            body.len(),
-            body
-        )
-    }
-
-    /// Send an error response
-    fn send_error_response(
-        &self,
-        connection: &mut ClientConnection,
-        code: u16,
-        message: &str,
-    ) -> Result<(), io::Error> {
-        let body = format!("<html><body><h1>{} {}</h1></body></html>", code, message);
-        let response = HttpResponse::error(code, &body);
-        connection.send_response(&response.to_bytes())?;
-        Ok(())
-    }
 
     /// Clean up a connection that's being closed
     fn handle_connection_close(&mut self, client_token: Token) {

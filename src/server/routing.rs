@@ -191,7 +191,11 @@ pub fn route_request(
                         file_path = route.index.as_deref().unwrap_or("index.html");
                     }
 
-                    match FileServer::serve_file(root, file_path) {
+                    // Get directory listing and index file config from route
+                    let allow_directory_listing = route.directory_listing.unwrap_or(false);
+                    let index_file = route.index.as_deref().unwrap_or("index.html");
+
+                    match FileServer::serve_file_with_options(root, file_path, allow_directory_listing, index_file) {
                         Ok((contents, mime_type, _status_code)) => {
                             let response = if request.method == Method::HEAD {
                                 // HEAD should return headers only, no body
@@ -229,7 +233,11 @@ pub fn route_request(
                         file_path = route.index.as_deref().unwrap_or("index.html");
                     }
 
-                    match FileServer::serve_file(root, file_path) {
+                    // Get directory listing and index file config from route
+                    let allow_directory_listing = route.directory_listing.unwrap_or(false);
+                    let index_file = route.index.as_deref().unwrap_or("index.html");
+
+                    match FileServer::serve_file_with_options(root, file_path, allow_directory_listing, index_file) {
                         Ok((contents, mime_type, _status_code)) => {
                             let response = HttpResponse::ok(&contents, &mime_type);
                             return Ok(response);
