@@ -2,7 +2,7 @@
   "servers": [
     {
       "host": "127.0.0.1",
-      "ports": [8080],
+      "ports": [9000, 9090, 9999],
       "server_name": "test-server",
       "error_pages": {
         "400": "static/errors/400.html",
