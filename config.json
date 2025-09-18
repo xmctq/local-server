@@ -27,7 +27,7 @@
           "methods": ["GET", "POST"],
           "root": "cgi-bin",
           "cgi_extension": "py",
-          "cgi_path": "/usr/bin/python3"
+          "cgi_path": "python"
         }
       ]
     },

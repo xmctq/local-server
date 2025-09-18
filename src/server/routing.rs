@@ -35,8 +35,11 @@ pub fn route_request(
         }
     }
 
+    // Extract path without query string for route matching
+    let request_path = request.uri.split('?').next().unwrap_or(&request.uri);
+
     // Check if route requires authentication
-    let requires_auth = request.uri == "/secret" || request.uri.starts_with("/protected/");
+    let requires_auth = request_path == "/secret" || request_path.starts_with("/protected/");
     
     if requires_auth {
         match auth_manager.check_authorization(request) {
@@ -58,7 +61,7 @@ pub fn route_request(
     auth_manager.cleanup_expired_sessions();
 
     // Continue with normal routing logic
-    
+
     // First check if it's an unknown method
     if let Method::Unknown(_) = request.method {
         // Check if there's a path match but method is unsupported (405 Method Not Allowed)
@@ -101,7 +104,7 @@ pub fn route_request(
         let path_matches = server_config
             .routes
             .iter()
-            .any(|route| request.uri.starts_with(&route.path));
+            .any(|route| request_path.starts_with(&route.path));
 
         if path_matches {
             return Ok(HttpResponse::error(405, "Method Not Allowed"));
@@ -146,27 +149,33 @@ pub fn route_request(
         })
         .unwrap_or(&config.servers[0]); // Final fallback to first server
 
-    let route = server_config.routes.iter().find(|route| {
-        // Check path prefix match
-        request.uri.starts_with(&route.path)
-        // Check allowed method
-        && route.methods.as_ref().map_or(true, |methods| methods.iter().any(|m| m.eq_ignore_ascii_case(request.method.as_str())))
-    });
+    let route = server_config.routes.iter()
+        .filter(|route| {
+            // Check path prefix match
+            request_path.starts_with(&route.path)
+            // Check allowed method
+            && route.methods.as_ref().map_or(true, |methods| methods.iter().any(|m| m.eq_ignore_ascii_case(request.method.as_str())))
+        })
+        .max_by_key(|route| route.path.len()); // Find the route with the longest matching path
 
     // Check if there's a path match but method mismatch (for 405 Method Not Allowed)
     let path_matches = server_config
         .routes
         .iter()
-        .any(|route| request.uri.starts_with(&route.path));
+        .any(|route| request_path.starts_with(&route.path));
 
     if let Some(route) = route {
+        println!("DEBUG: Route matched: path={}, has_cgi_ext={}, has_cgi_path={}",
+            route.path,
+            route.cgi_extension.is_some(),
+            route.cgi_path.is_some());
         if let Some(target) = &route.redirect {
             let response = HttpResponse::redirect(target);
             return Ok(response);
         }
 
         // Handle special protected routes
-        if request.uri == "/secret" {
+        if request_path == "/secret" {
             let body = r#"
 <!DOCTYPE html>
 <html>
@@ -183,8 +192,8 @@ pub fn route_request(
             return Ok(HttpResponse::ok(body.as_bytes(), "text/html"));
         }
 
-        if request.uri.starts_with("/protected/") {
-            let path_segment = &request.uri[11..]; // Remove "/protected/"
+        if request_path.starts_with("/protected/") {
+            let path_segment = &request_path[11..]; // Remove "/protected/"
             let body = match path_segment {
                 "dashboard" => r#"
 <!DOCTYPE html>
@@ -231,179 +240,11 @@ pub fn route_request(
             return Ok(HttpResponse::ok(body.as_bytes(), "text/html"));
         }
 
-        if let Some(root) = &route.root {
-            // Handle different HTTP methods appropriately
-            match request.method {
-                Method::GET | Method::HEAD => {
-                    // Compute file path
-                    let mut file_path = &request.uri[route.path.len()..];
-                    if file_path.is_empty() || file_path == "/" {
-                        file_path = route.index.as_deref().unwrap_or("index.html");
-                    }
-
-                    // Get directory listing and index file config from route
-                    let allow_directory_listing = route.directory_listing.unwrap_or(false);
-                    let index_file = route.index.as_deref().unwrap_or("index.html");
-
-                    match FileServer::serve_file_with_options(root, file_path, allow_directory_listing, index_file) {
-                        Ok((contents, mime_type, _status_code)) => {
-                            let response = if request.method == Method::HEAD {
-                                // HEAD should return headers only, no body
-                                HttpResponse::head(&mime_type, contents.len())
-                            } else {
-                                HttpResponse::ok(&contents, &mime_type)
-                            };
-                            return Ok(response);
-                        }
-                        Err(err) => {
-                            // Map common errors to proper HTTP status
-                            let code = match err.kind() {
-                                io::ErrorKind::NotFound => 404,
-                                io::ErrorKind::PermissionDenied => 403,
-                                io::ErrorKind::InvalidInput => {
-                                    // Check if it's a URI too long error
-                                    if err.to_string().contains("URI too long") {
-                                        414
-                                    } else {
-                                        400
-                                    }
-                                }
-                                _ => 500, // All other errors map to 500 Internal Server Error
-                            };
-                            let message = err.to_string();
-                            return Ok(HttpResponse::error(code, &message));
-                        }
-                    }
-                }
-                Method::POST => {
-                    // Handle POST requests (file upload, form submission, etc.)
-                    // For now, treat POST like GET for static files
-                    let mut file_path = &request.uri[route.path.len()..];
-                    if file_path.is_empty() || file_path == "/" {
-                        file_path = route.index.as_deref().unwrap_or("index.html");
-                    }
-
-                    // Get directory listing and index file config from route
-                    let allow_directory_listing = route.directory_listing.unwrap_or(false);
-                    let index_file = route.index.as_deref().unwrap_or("index.html");
-
-                    match FileServer::serve_file_with_options(root, file_path, allow_directory_listing, index_file) {
-                        Ok((contents, mime_type, _status_code)) => {
-                            let response = HttpResponse::ok(&contents, &mime_type);
-                            return Ok(response);
-                        }
-                        Err(err) => {
-                            let code = match err.kind() {
-                                io::ErrorKind::NotFound => 404,
-                                io::ErrorKind::PermissionDenied => 403,
-                                io::ErrorKind::InvalidInput => {
-                                    // Check if it's a URI too long error
-                                    if err.to_string().contains("URI too long") {
-                                        414
-                                    } else {
-                                        400
-                                    }
-                                }
-                                _ => 500,
-                            };
-                            let message = err.to_string();
-                            return Ok(HttpResponse::error(code, &message));
-                        }
-                    }
-                }
-                Method::PUT => {
-                    // Handle PUT requests (file upload/replacement)
-                    let mut file_path = &request.uri[route.path.len()..];
-                    if file_path.is_empty() || file_path == "/" {
-                        file_path = route.index.as_deref().unwrap_or("index.html");
-                    }
-                    let full_path = std::path::Path::new(route.root.as_deref().unwrap_or("www"))
-                        .join(file_path.trim_start_matches('/'));
-                    use std::fs::OpenOptions;
-                    use std::io::Write;
-                    let mut status_code = 200;
-                    let mut created = false;
-                    if !full_path.exists() {
-                        status_code = 201; // Created
-                        created = true;
-                    }
-                    match OpenOptions::new()
-                        .write(true)
-                        .create(true)
-                        .truncate(true)
-                        .open(&full_path)
-                    {
-                        Ok(mut file) => {
-                            if let Err(_e) = file.write_all(&request.body) {
-                                return Ok(HttpResponse::error(500, "Failed to write file"));
-                            }
-                            let msg = if created {
-                                "File created"
-                            } else {
-                                "File replaced"
-                            };
-                            let mut response = HttpResponse::ok(msg.as_bytes(), "text/plain");
-                            response.status_code = status_code;
-                            return Ok(response);
-                        }
-                        Err(e) => {
-                            use std::io::ErrorKind;
-                            let code = match e.kind() {
-                                ErrorKind::PermissionDenied => 403,
-                                _ => 500,
-                            };
-                            let msg = match code {
-                                403 => "Permission denied",
-                                _ => "Internal server error",
-                            };
-                            return Ok(HttpResponse::error(code, msg));
-                        }
-                    }
-                }
-                Method::DELETE => {
-                    // Handle DELETE requests (file deletion)
-                    // Compute file path
-                    let mut file_path = &request.uri[route.path.len()..];
-                    if file_path.is_empty() || file_path == "/" {
-                        file_path = route.index.as_deref().unwrap_or("index.html");
-                    }
-                    let full_path = std::path::Path::new(route.root.as_deref().unwrap_or("www"))
-                        .join(file_path.trim_start_matches('/'));
-                    match std::fs::remove_file(&full_path) {
-                        Ok(_) => {
-                            return Ok(HttpResponse::ok(b"File deleted", "text/plain"));
-                        }
-                        Err(e) => {
-                            use std::io::ErrorKind;
-                            let code = match e.kind() {
-                                ErrorKind::NotFound => 404,
-                                ErrorKind::PermissionDenied => 403,
-                                _ => 500,
-                            };
-                            let msg = match code {
-                                404 => "File not found",
-                                403 => "Permission denied",
-                                _ => "Internal server error",
-                            };
-                            return Ok(HttpResponse::error(code, msg));
-                        }
-                    }
-                }
-                Method::OPTIONS => {
-                    // Handle OPTIONS requests (CORS preflight, method discovery)
-                    return Ok(HttpResponse::options_response());
-                }
-                Method::Unknown(_) => {
-                    // This should not reach here as we handle Unknown methods earlier
-                    return Ok(HttpResponse::error(405, "Method Not Allowed"));
-                }
-            }
-        }
-
-        // Handle CGI execution if configured
-        if let (Some(cgi_extension), Some(_cgi_path)) = (&route.cgi_extension, &route.cgi_path) {
+        // Handle CGI execution first if configured
+        if let (Some(cgi_extension), Some(cgi_path)) = (&route.cgi_extension, &route.cgi_path) {
+            println!("DEBUG: CGI route matched, checking extension: {}", cgi_extension);
             // Check if the requested file has the CGI extension
-            let mut file_path = &request.uri[route.path.len()..]; // Extract the file path from the URI by removing the route prefix
+            let mut file_path = &request_path[route.path.len()..]; // Extract the file path from the URI by removing the route prefix
             if file_path.is_empty() || file_path == "/" {
                 file_path = route.index.as_deref().unwrap_or("index.html"); // Default to index if no file specified
             }
@@ -467,6 +308,176 @@ pub fn route_request(
                 }
             }
         }
+
+        if let Some(root) = &route.root {
+            // Handle different HTTP methods appropriately
+            match request.method {
+                Method::GET | Method::HEAD => {
+                    // Compute file path
+                    let mut file_path = &request_path[route.path.len()..];
+                    if file_path.is_empty() || file_path == "/" {
+                        file_path = route.index.as_deref().unwrap_or("index.html");
+                    }
+
+                    // Get directory listing and index file config from route
+                    let allow_directory_listing = route.directory_listing.unwrap_or(false);
+                    let index_file = route.index.as_deref().unwrap_or("index.html");
+
+                    match FileServer::serve_file_with_options(root, file_path, allow_directory_listing, index_file) {
+                        Ok((contents, mime_type, _status_code)) => {
+                            let response = if request.method == Method::HEAD {
+                                // HEAD should return headers only, no body
+                                HttpResponse::head(&mime_type, contents.len())
+                            } else {
+                                HttpResponse::ok(&contents, &mime_type)
+                            };
+                            return Ok(response);
+                        }
+                        Err(err) => {
+                            // Map common errors to proper HTTP status
+                            let code = match err.kind() {
+                                io::ErrorKind::NotFound => 404,
+                                io::ErrorKind::PermissionDenied => 403,
+                                io::ErrorKind::InvalidInput => {
+                                    // Check if it's a URI too long error
+                                    if err.to_string().contains("URI too long") {
+                                        414
+                                    } else {
+                                        400
+                                    }
+                                }
+                                _ => 500, // All other errors map to 500 Internal Server Error
+                            };
+                            let message = err.to_string();
+                            return Ok(HttpResponse::error(code, &message));
+                        }
+                    }
+                }
+                Method::POST => {
+                    // Handle POST requests (file upload, form submission, etc.)
+                    // For now, treat POST like GET for static files
+                    let mut file_path = &request_path[route.path.len()..];
+                    if file_path.is_empty() || file_path == "/" {
+                        file_path = route.index.as_deref().unwrap_or("index.html");
+                    }
+
+                    // Get directory listing and index file config from route
+                    let allow_directory_listing = route.directory_listing.unwrap_or(false);
+                    let index_file = route.index.as_deref().unwrap_or("index.html");
+
+                    match FileServer::serve_file_with_options(root, file_path, allow_directory_listing, index_file) {
+                        Ok((contents, mime_type, _status_code)) => {
+                            let response = HttpResponse::ok(&contents, &mime_type);
+                            return Ok(response);
+                        }
+                        Err(err) => {
+                            let code = match err.kind() {
+                                io::ErrorKind::NotFound => 404,
+                                io::ErrorKind::PermissionDenied => 403,
+                                io::ErrorKind::InvalidInput => {
+                                    // Check if it's a URI too long error
+                                    if err.to_string().contains("URI too long") {
+                                        414
+                                    } else {
+                                        400
+                                    }
+                                }
+                                _ => 500,
+                            };
+                            let message = err.to_string();
+                            return Ok(HttpResponse::error(code, &message));
+                        }
+                    }
+                }
+                Method::PUT => {
+                    // Handle PUT requests (file upload/replacement)
+                    let mut file_path = &request_path[route.path.len()..];
+                    if file_path.is_empty() || file_path == "/" {
+                        file_path = route.index.as_deref().unwrap_or("index.html");
+                    }
+                    let full_path = std::path::Path::new(route.root.as_deref().unwrap_or("www"))
+                        .join(file_path.trim_start_matches('/'));
+                    use std::fs::OpenOptions;
+                    use std::io::Write;
+                    let mut status_code = 200;
+                    let mut created = false;
+                    if !full_path.exists() {
+                        status_code = 201; // Created
+                        created = true;
+                    }
+                    match OpenOptions::new()
+                        .write(true)
+                        .create(true)
+                        .truncate(true)
+                        .open(&full_path)
+                    {
+                        Ok(mut file) => {
+                            if let Err(_e) = file.write_all(&request.body) {
+                                return Ok(HttpResponse::error(500, "Failed to write file"));
+                            }
+                            let msg = if created {
+                                "File created"
+                            } else {
+                                "File replaced"
+                            };
+                            let mut response = HttpResponse::ok(msg.as_bytes(), "text/plain");
+                            response.status_code = status_code;
+                            return Ok(response);
+                        }
+                        Err(e) => {
+                            use std::io::ErrorKind;
+                            let code = match e.kind() {
+                                ErrorKind::PermissionDenied => 403,
+                                _ => 500,
+                            };
+                            let msg = match code {
+                                403 => "Permission denied",
+                                _ => "Internal server error",
+                            };
+                            return Ok(HttpResponse::error(code, msg));
+                        }
+                    }
+                }
+                Method::DELETE => {
+                    // Handle DELETE requests (file deletion)
+                    // Compute file path
+                    let mut file_path = &request_path[route.path.len()..];
+                    if file_path.is_empty() || file_path == "/" {
+                        file_path = route.index.as_deref().unwrap_or("index.html");
+                    }
+                    let full_path = std::path::Path::new(route.root.as_deref().unwrap_or("www"))
+                        .join(file_path.trim_start_matches('/'));
+                    match std::fs::remove_file(&full_path) {
+                        Ok(_) => {
+                            return Ok(HttpResponse::ok(b"File deleted", "text/plain"));
+                        }
+                        Err(e) => {
+                            use std::io::ErrorKind;
+                            let code = match e.kind() {
+                                ErrorKind::NotFound => 404,
+                                ErrorKind::PermissionDenied => 403,
+                                _ => 500,
+                            };
+                            let msg = match code {
+                                404 => "File not found",
+                                403 => "Permission denied",
+                                _ => "Internal server error",
+                            };
+                            return Ok(HttpResponse::error(code, msg));
+                        }
+                    }
+                }
+                Method::OPTIONS => {
+                    // Handle OPTIONS requests (CORS preflight, method discovery)
+                    return Ok(HttpResponse::options_response());
+                }
+                Method::Unknown(_) => {
+                    // This should not reach here as we handle Unknown methods earlier
+                    return Ok(HttpResponse::error(405, "Method Not Allowed"));
+                }
+            }
+        }
+
     }
 
     // If path matches but method doesn't, return 405 Method Not Allowed

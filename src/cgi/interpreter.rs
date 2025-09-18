@@ -16,7 +16,7 @@ pub fn get_interpreter(script_path: &str) -> Result<Option<&'static str>, io::Er
 
     // Determine interpreter based on file extension
     match path.extension().and_then(OsStr::to_str) {
-        Some("py") => Ok(Some("python3")),
+        Some("py") => Ok(Some("python")),
         Some("php") => Ok(Some("php")),
         Some("pl") => Ok(Some("perl")),
         Some("rb") => Ok(Some("ruby")),
