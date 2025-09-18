@@ -91,8 +91,19 @@ impl ErrorPages {
 
     pub fn get_page(&self, error: &HttpError) -> String {
         let code = error.status_code();
-        self.pages.get(&code)
-            .cloned()
-            .unwrap_or_else(|| error.default_page())
+
+        // Try custom page first
+        if let Some(custom_page) = self.pages.get(&code) {
+            return custom_page.clone();
+        }
+
+        // Try default static page
+        let default_static_path = format!("static/errors/{}.html", code);
+        if let Ok(content) = std::fs::read_to_string(&default_static_path) {
+            return content;
+        }
+
+        // Fallback to hardcoded default
+        error.default_page()
     }
 }

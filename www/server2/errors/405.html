@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Server 2 - Method Not Allowed</title>
+    <style>
+        body { font-family: Arial, sans-serif; text-align: center; margin: 50px; background: #fff8f0; }
+        .error-container { max-width: 600px; margin: 0 auto; padding: 40px; background: white; border-radius: 10px; box-shadow: 0 4px 6px rgba(0,0,0,0.1); border: 3px solid #e74c3c; }
+        .error-code { font-size: 6em; color: #e74c3c; font-weight: bold; margin: 0; }
+        h1 { color: #e74c3c; margin: 10px 0; }
+        p { color: #2c3e50; line-height: 1.6; }
+        .method-info { background: #fdf2e9; padding: 15px; border-radius: 5px; margin: 20px 0; text-align: left; border-left: 4px solid #e74c3c; }
+        .footer { margin-top: 30px; font-size: 0.9em; color: #7f8c8d; }
+        .note { font-size: 0.9em; color: #e74c3c; font-weight: bold; }
+    </style>
+</head>
+<body>
+    <div class="error-container">
+        <div class="error-code">405</div>
+        <h1>🔧 Server 2 - Method Not Allowed</h1>
+        <p>This development server has restricted HTTP methods for security.</p>
+        <div class="method-info">
+            <strong>Allowed Methods by Route:</strong><br>
+            • GET, POST, HEAD (root)<br>
+            • POST, PUT (upload)<br>
+            • GET, DELETE (files)
+        </div>
+        <p class="note">Note: This is a development server with limited method support</p>
+        <div class="footer">Server 2 Custom Error Page</div>
+    </div>
+</body>
+</html>

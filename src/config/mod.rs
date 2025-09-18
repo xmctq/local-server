@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::fs;
 use std::io;
+use std::path::Path;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Config {
@@ -35,7 +36,34 @@ impl Config {
         let content = fs::read_to_string(path)?;
         let config: Config = serde_json::from_str(&content)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+
+        // Validate configuration
+        config.validate();
+
         Ok(config)
+    }
+
+    pub fn validate(&self) {
+        for server in &self.servers {
+            for route in &server.routes {
+                if let Some(root) = &route.root {
+                    if !Path::new(root).exists() {
+                        eprintln!("Warning: Route '{}' configured with root directory '{}' that doesn't exist",
+                                 route.path, root);
+                    }
+                }
+
+                // Check error pages if configured
+                if let Some(error_pages) = &server.error_pages {
+                    for (code, page_path) in error_pages {
+                        if !Path::new(page_path).exists() {
+                            eprintln!("Warning: Error page for status {} configured with path '{}' that doesn't exist",
+                                     code, page_path);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     pub fn default() -> Self {

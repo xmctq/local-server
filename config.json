@@ -2,29 +2,25 @@
   "servers": [
     {
       "host": "127.0.0.1",
-      "ports": [8080, 8081],
-      "server_name": "localhost",
+      "ports": [8080, 8081, 8082],
+      "server_name": "server1",
       "error_pages": {
-        "400": "static/errors/400.html",
-        "403": "static/errors/403.html", 
-        "404": "static/errors/404.html",
-        "405": "static/errors/405.html",
-        "413": "static/errors/413.html",
-        "500": "static/errors/500.html"
+        "404": "www/server1/errors/404.html",
+        "405": "www/server1/errors/405.html"
       },
       "client_max_body_size": 1048576,
       "routes": [
         {
           "path": "/",
           "methods": ["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"],
-          "root": "www",
+          "root": "www/server1",
           "index": "index.html",
           "directory_listing": false
         },
         {
           "path": "/upload",
           "methods": ["POST"],
-          "root": "www/uploads"
+          "root": "www/server1/uploads"
         },
         {
           "path": "/cgi-bin",
@@ -32,6 +28,36 @@
           "root": "cgi-bin",
           "cgi_extension": "py",
           "cgi_path": "/usr/bin/python3"
+        }
+      ]
+    },
+    {
+      "host": "127.0.0.1",
+      "ports": [8082, 8083, 8084],
+      "server_name": "server2",
+      "error_pages": {
+        "404": "www/server2/errors/404.html",
+        "405": "www/server2/errors/405.html"
+      },
+      "client_max_body_size": 2097152,
+      "routes": [
+        {
+          "path": "/",
+          "methods": ["GET", "POST", "HEAD"],
+          "root": "www/server2",
+          "index": "index.html",
+          "directory_listing": true
+        },
+        {
+          "path": "/upload",
+          "methods": ["POST", "PUT"],
+          "root": "www/server2/uploads"
+        },
+        {
+          "path": "/files",
+          "methods": ["GET", "DELETE"],
+          "root": "www/server2",
+          "directory_listing": true
         }
       ]
     }

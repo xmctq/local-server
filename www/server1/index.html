@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Server 1 - Welcome</title>
+    <style>
+        body { font-family: Arial, sans-serif; margin: 40px; background: #f0f8ff; }
+        h1 { color: #2c3e50; }
+        .info { background: #e8f4fd; padding: 20px; border-radius: 8px; }
+    </style>
+</head>
+<body>
+    <h1>🚀 Server 1 - Production Server</h1>
+    <div class="info">
+        <p><strong>Server Name:</strong> server1</p>
+        <p><strong>Ports:</strong> 8080, 8081, 8082</p>
+        <p><strong>Features:</strong></p>
+        <ul>
+            <li>Full HTTP methods (GET, POST, PUT, DELETE, HEAD, OPTIONS)</li>
+            <li>File uploads via /upload</li>
+            <li>CGI support via /cgi-bin</li>
+            <li>Max body size: 1MB</li>
+        </ul>
+        <p><strong>Available Routes:</strong></p>
+        <ul>
+            <li><a href="/">/</a> - Home page</li>
+            <li>/upload - File upload (POST only)</li>
+            <li>/cgi-bin - CGI scripts</li>
+        </ul>
+
+        <p><strong>Authentication System:</strong></p>
+        <ul>
+            <li><a href="/login">Login Page</a></li>
+            <li><a href="/logout">Logout</a></li>
+            <li><a href="/secret">Secret Page</a> (requires authentication)</li>
+            <li><a href="/protected/dashboard">Protected Dashboard</a></li>
+        </ul>
+        <p><strong>Test credentials:</strong> admin / password123</p>
+    </div>
+</body>
+</html>
