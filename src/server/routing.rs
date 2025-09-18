@@ -67,11 +67,36 @@ pub fn route_request(
             .get("host")
             .map(|s| s.as_str())
             .unwrap_or("");
+
+        // First try to match server_name
         let server_config = config
             .servers
             .iter()
-            .find(|srv| srv.host == host_header)
-            .unwrap_or(&config.servers[0]);
+            .find(|srv| {
+                if let Some(ref server_name) = srv.server_name {
+                    server_name == host_header
+                } else {
+                    false
+                }
+            })
+            .or_else(|| {
+                // If no server_name matches, find first server for this host:port
+                // Extract host and port from host_header
+                let (host_part, port_part) = if let Some(colon_pos) = host_header.find(':') {
+                    (&host_header[..colon_pos], Some(&host_header[colon_pos + 1..]))
+                } else {
+                    (host_header, None)
+                };
+
+                let requested_port = port_part
+                    .and_then(|p| p.parse::<u16>().ok())
+                    .unwrap_or(80); // Default to port 80 if no port specified
+
+                config.servers.iter().find(|srv| {
+                    srv.host == host_part && srv.ports.contains(&requested_port)
+                })
+            })
+            .unwrap_or(&config.servers[0]); // Final fallback to first server
 
         let path_matches = server_config
             .routes
@@ -90,11 +115,36 @@ pub fn route_request(
         .get("host")
         .map(|s| s.as_str())
         .unwrap_or("");
+
+    // First try to match server_name
     let server_config = config
         .servers
         .iter()
-        .find(|srv| srv.host == host_header)
-        .unwrap_or(&config.servers[0]); // default to first server
+        .find(|srv| {
+            if let Some(ref server_name) = srv.server_name {
+                server_name == host_header
+            } else {
+                false
+            }
+        })
+        .or_else(|| {
+            // If no server_name matches, find first server for this host:port
+            // Extract host and port from host_header
+            let (host_part, port_part) = if let Some(colon_pos) = host_header.find(':') {
+                (&host_header[..colon_pos], Some(&host_header[colon_pos + 1..]))
+            } else {
+                (host_header, None)
+            };
+
+            let requested_port = port_part
+                .and_then(|p| p.parse::<u16>().ok())
+                .unwrap_or(80); // Default to port 80 if no port specified
+
+            config.servers.iter().find(|srv| {
+                srv.host == host_part && srv.ports.contains(&requested_port)
+            })
+        })
+        .unwrap_or(&config.servers[0]); // Final fallback to first server
 
     let route = server_config.routes.iter().find(|route| {
         // Check path prefix match

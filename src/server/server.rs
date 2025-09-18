@@ -19,6 +19,7 @@ pub struct Server {
     listeners: Vec<TcpListener>,                   // Listen for new connections
     auth_manager: auth::AuthManager,               // Authentication manager
     cgi_handler: CgiHandler,                       // CGI execution handler
+    next_token_id: usize,                          // Monotonic counter for unique tokens
 }
 
 impl Server {
@@ -34,6 +35,7 @@ impl Server {
             listeners: Vec::new(),
             auth_manager: auth::AuthManager::new(),
             cgi_handler: CgiHandler::new(),
+            next_token_id: 0,
         })
     }
 
@@ -131,7 +133,8 @@ impl Server {
                     }
 
                     // Generate new token for this client connection
-                    let client_token = Token(1000 + self.connections.len());
+                    let client_token = Token(1000 + self.next_token_id);
+                    self.next_token_id = self.next_token_id.wrapping_add(1);
 
                     // Register the client stream with event manager
                     self.event_manager
