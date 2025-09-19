@@ -2,6 +2,7 @@ use crate::auth::{AuthManager, AuthResult};
 use crate::cgi::{CgiHandler, parse_cgi_output};
 use crate::config::Config;
 use crate::http::{HttpRequest, HttpResponse, Method};
+use crate::http::multipart::handle_file_upload;
 use crate::server::file_server::FileServer;
 use std::io;
 use std::net::SocketAddr;
@@ -355,7 +356,22 @@ pub fn route_request(
                 }
                 Method::POST => {
                     // Handle POST requests (file upload, form submission, etc.)
-                    // For now, treat POST like GET for static files
+
+                    // Check if this is a multipart file upload
+                    if let Some(content_type) = request.headers.get("content-type") {
+                        if content_type.starts_with("multipart/form-data") {
+                            match handle_file_upload(&request.body, content_type, root) {
+                                Ok(message) => {
+                                    return Ok(HttpResponse::ok(message.as_bytes(), "text/plain"));
+                                }
+                                Err(error) => {
+                                    return Ok(HttpResponse::error(400, &error));
+                                }
+                            }
+                        }
+                    }
+
+                    // For non-multipart POST requests, treat like GET (serve static files)
                     let mut file_path = &request_path[route.path.len()..];
                     if file_path.is_empty() || file_path == "/" {
                         file_path = route.index.as_deref().unwrap_or("index.html");

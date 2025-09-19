@@ -42,12 +42,12 @@ let poll = Poll::new()?;
 poll.poll(&mut self.events, timeout)?; // Single poll call
 ```
 
-#### **Q: Is the server using only one select (or equivalent)?**
+#### **Q: Is the server using only one select (or equivalent)? to read the client requests and write answers **
 **A:** **YES** - Only one `poll.poll()` call in the main event loop:
 - **Location:** `src/server/server.rs:73`
 - **Code:** `let events = self.event_manager.wait_for_events(1000)?;`
 
-#### **Q: Why is it important to use only one select?**
+#### **Q: Why is it important to use only one select and how was it achieved?**
 **A:**
 - **Prevents race conditions** between multiple polling threads
 - **Ensures scalability** - O(1) event handling regardless of connection count
@@ -118,6 +118,13 @@ poll.poll(&mut self.events, timeout)?; // Single poll call
           "path": "/upload",
           "methods": ["POST"],
           "root": "www/server1/uploads"
+        },
+        {
+          "path": "/cgi-bin",
+          "methods": ["GET", "POST"],
+          "root": "cgi-bin",
+          "cgi_extension": "py",
+          "cgi_path": "python"
         }
       ]
     },
@@ -549,8 +556,8 @@ curl -i http://127.0.0.1:8080/infinite-redirect
 
 **CGI Configuration:**
 - **Server1**: CGI enabled at `/cgi-bin` route
-- **CGI Extension**: `.py` files executed with Python3
-- **Path**: `/usr/bin/python3`
+- **CGI Extension**: `.py` files executed with Python
+- **Path**: `python`
 
 **Test Commands:**
 ```bash
@@ -945,7 +952,7 @@ cargo build --release
           "methods": ["GET", "POST"],
           "root": "cgi-bin",
           "cgi_extension": "py",
-          "cgi_path": "/usr/bin/python3"
+          "cgi_path": "python"
         }
       ]
     }
