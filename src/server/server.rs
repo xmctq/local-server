@@ -1,11 +1,11 @@
-use super::connection::ClientConnection;
+use super::streaming_connection::StreamingConnection;
 use super::event_manager::EventManager;
 use super::routing;
 use super::socket::SocketManager;
 use crate::auth;
 use crate::cgi::CgiHandler;
 use crate::config::Config;
-use crate::http::{HttpRequest, HttpResponse};
+use crate::http::HttpResponse;
 use mio::{Interest, Token};
 use mio::net::TcpListener;
 use std::collections::HashMap;
@@ -15,7 +15,7 @@ pub struct Server {
     config: Config,
     socket_manager: SocketManager,
     event_manager: EventManager,
-    connections: HashMap<Token, ClientConnection>, // Active client connections
+    connections: HashMap<Token, StreamingConnection>, // Active client connections
     listeners: Vec<TcpListener>,                   // Listen for new connections
     auth_manager: auth::AuthManager,               // Authentication manager
     cgi_handler: CgiHandler,                       // CGI execution handler
@@ -140,8 +140,8 @@ impl Server {
                     self.event_manager
                         .register(&mut stream, client_token, Interest::READABLE)?;
 
-                    // Create ClientConnection
-                    let client_conn = ClientConnection::new(stream, addr)?;
+                    // Create StreamingConnection
+                    let client_conn = StreamingConnection::new(stream, addr)?;
                     self.connections.insert(client_token, client_conn);
                 }
                 Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
@@ -156,93 +156,97 @@ impl Server {
     }
 
     fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
-        // 1Read request data from connection
-        let request_status = if let Some(connection) = self.connections.get_mut(&client_token) {
+        println!("DEBUG: handle_client_data called for token {:?}", client_token);
+
+        // Read and parse HTTP request from streaming connection
+        let request_result = if let Some(connection) = self.connections.get_mut(&client_token) {
             match connection.try_read() {
-                Ok(true) => Some((connection.get_request_string(), connection.addr)), // Complete request received + client address
-                Ok(false) => return Ok(()),                        // Partial request, wait for more
-                Err(_) => None,                                    // Read error, close connection
+                Ok(Some(http_request)) => Some((Ok(http_request), connection.addr)), // Complete request parsed
+                Ok(None) => return Ok(()),                          // Partial request, wait for more
+                Err(e) => {
+                    // Only log errors that are not normal client disconnections
+                    if e.kind() != io::ErrorKind::ConnectionAborted {
+                        println!("Failed to parse HTTP request: {}", e);
+                    }
+                    Some((Err(e), connection.addr))                 // Parse error, close connection
+                }
             }
         } else {
             None // Connection not found
         };
 
         // Process request outside of borrow
-        if let Some((Ok(request_bytes), client_addr)) = request_status {
-            let will_close = match HttpRequest::parse(request_bytes.as_bytes()) {
-                Ok(http_request) => {
-                    // Determine if we should keep connection alive
-                    let client_wants_close = http_request.headers.get("connection")
-                        .map(|v| v.to_lowercase() == "close")
-                        .unwrap_or(false);
-                    
-                    let connection_requests = self.connections.get(&client_token)
-                        .map(|c| c.requests_handled)
-                        .unwrap_or(0);
-                    
-                    let will_close = connection_requests >= 4 || client_wants_close; // Close after 5th request
-                    
-                    //  Route the request
-                    let mut response = match routing::route_request(&http_request, &client_addr, &self.config, &mut self.auth_manager, &mut self.cgi_handler) {
-                        Ok(resp) => resp,
-                        Err(err) => {
-                            println!("Routing error: {}", err);
-                            HttpResponse::error(500, "Internal Server Error")
-                        }
-                    };
+        if let Some((Ok(http_request), client_addr)) = request_result {
+            // Determine if we should keep connection alive
+            let client_wants_close = http_request.headers.get("connection")
+                .map(|v| v.to_lowercase() == "close")
+                .unwrap_or(false);
 
-                    // Set correct Connection header
-                    if will_close {
-                        response.headers.insert("Connection".into(), "close".into());
-                    } else {
-                        response.headers.insert("Connection".into(), "keep-alive".into());
-                    }
+            let connection_requests = self.connections.get(&client_token)
+                .map(|c| c.requests_handled)
+                .unwrap_or(0);
 
-                    //  Send response
-                    if let Some(connection) = self.connections.get_mut(&client_token) {
-                        connection.send_response(&response.to_bytes())?;
-                    }
-                    
-                    will_close // Return the decision
-                }
-                Err(err_msg) => {
-                    // Different error codes based on the error type
-                    let (status_code, status_message) = if err_msg.contains("directory traversal") {
-                        (403, "Forbidden")
-                    } else if err_msg.contains("URI too long") {
-                        (414, "URI Too Long")
-                    } else {
-                        (400, "Bad Request")
-                    };
+            let will_close = connection_requests >= 4 || client_wants_close; // Close after 5th request
 
-                    println!("Failed to parse HTTP request: {}", err_msg);
-                    if let Some(connection) = self.connections.get_mut(&client_token) {
-                        let response = HttpResponse::error(status_code, status_message);
-                        connection.send_response(&response.to_bytes())?;
-                    }
-                    
-                    true // Close connection on parse error
+            //  Route the request
+            let mut response = match routing::route_request(&http_request, &client_addr, &self.config, &mut self.auth_manager, &mut self.cgi_handler) {
+                Ok(resp) => resp,
+                Err(err) => {
+                    println!("Routing error: {}", err);
+                    HttpResponse::error(500, "Internal Server Error")
                 }
             };
 
-            // HTTP/1.1 compatible connection management
+            // Set correct Connection header
+            if will_close {
+                response.headers.insert("Connection".into(), "close".into());
+            } else {
+                response.headers.insert("Connection".into(), "keep-alive".into());
+            }
+
+            //  Send response
             if let Some(connection) = self.connections.get_mut(&client_token) {
-                connection.requests_handled += 1;
-                
-                // Use the same will_close decision from above
-                if will_close {
-                    self.handle_connection_close(client_token);
-                } else {
-                    // Reset for next request (limited Keep-Alive)
-                    connection.buffer.clear();
-                    connection.bytes_read = 0;
-                    connection.request_complete = false;
+                connection.send_response(&response.to_bytes())?;
+            }
+
+            // Close connection if needed
+            if will_close {
+                self.handle_connection_close(client_token);
+            } else {
+                // Reset connection for next request (HTTP keep-alive)
+                if let Some(connection) = self.connections.get_mut(&client_token) {
+                    connection.reset();
                 }
             }
-        } else {
-            // Read error or no data → close connection
-            self.handle_connection_close(client_token);
+        } else if let Some((Err(err), _client_addr)) = request_result {
+            // Handle parsing errors - but skip normal client disconnections
+            if err.kind() == io::ErrorKind::ConnectionAborted {
+                // Normal client disconnection - just close connection quietly
+                self.handle_connection_close(client_token);
+            } else {
+                // Actual parsing errors with proper HTTP status codes
+                let (status_code, status_message) = if err.to_string().contains("directory traversal") {
+                    (403, "Forbidden")
+                } else if err.to_string().contains("URI too long") {
+                    (414, "URI Too Long")
+                } else if err.to_string().contains("Request body too large") {
+                    (413, "Payload Too Large")
+                } else {
+                    (400, "Bad Request")
+                };
+
+                println!("Failed to parse HTTP request: {}", err);
+                if let Some(connection) = self.connections.get_mut(&client_token) {
+                    let response = HttpResponse::error(status_code, status_message);
+                    let _ = connection.send_response(&response.to_bytes());
+                }
+
+                // Close connection on parse error
+                self.handle_connection_close(client_token);
+            }
         }
+
+        // Note: HTTP/1.1 connection management is now handled above in the streaming logic
 
         Ok(())
     }

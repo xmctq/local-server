@@ -87,7 +87,7 @@ impl HttpResponse {
         let mut headers = Headers::new();
         headers.insert("Content-Type".into(), mime_type.into());
         headers.insert("Content-Length".into(), content_length.to_string());
-        headers.insert("Connection".into(), "close".into());
+        headers.insert("Connection".into(), "keep-alive".into());
 
         HttpResponse {
             version: "HTTP/1.1".into(),
