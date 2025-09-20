@@ -8,7 +8,6 @@
 // ✓ CGI integration
 
 mod socket;
-mod connection;
 mod streaming_connection;
 mod event_manager;
 mod file_server;

@@ -152,7 +152,6 @@ impl AuthManager {
                 Some((true, username)) => {
                     // Remove expired session
                     self.sessions.remove(token);
-                    println!("🔄 Session expired for user: {}", username);
                     AuthResult::Expired(username)
                 }
                 None => AuthResult::Unauthorized,

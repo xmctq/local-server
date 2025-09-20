@@ -58,6 +58,11 @@ impl StreamingConnection {
 
     /// Try to read data from socket and parse HTTP request
     pub fn try_read(&mut self) -> io::Result<Option<HttpRequest>> {
+        self.try_read_with_limit(None)
+    }
+
+    /// Try to read data from socket and parse HTTP request with body size limit
+    pub fn try_read_with_limit(&mut self, max_body_size: Option<usize>) -> io::Result<Option<HttpRequest>> {
         let mut total_bytes_read = 0;
 
         // Keep reading until WouldBlock to get all available data
@@ -75,15 +80,7 @@ impl StreamingConnection {
                 Ok(n) => {
                     total_bytes_read += n;
                     let new_data = &temp_buffer[..n];
-                    println!("DEBUG: Read {} bytes (total this call: {}), buffer total: {}, state: {:?}",
-                        n, total_bytes_read, self.buffer.len() + n, self.state);
 
-                    // If we're in ReadingBody state, show current progress
-                    if let ConnectionState::ReadingBody { expected_length } = &self.state {
-                        let body_so_far = self.buffer.len().saturating_sub(self.parsed_position);
-                        println!("DEBUG: ReadingBody - need {} bytes, have {} bytes so far",
-                                expected_length, body_so_far);
-                    }
 
                     // Add data to buffer
                     self.buffer.extend_from_slice(new_data);
@@ -93,7 +90,6 @@ impl StreamingConnection {
                 }
                 Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
                     // No more data available right now - now we can try parsing
-                    println!("DEBUG: WouldBlock reached, read {} total bytes this call", total_bytes_read);
                     break;
                 }
                 Err(e) => return Err(e),
@@ -103,20 +99,17 @@ impl StreamingConnection {
         // If we read any data, try to parse it
         if total_bytes_read > 0 {
             // Try to parse with all the data we've accumulated
-            match self.try_parse_request() {
+            match self.try_parse_request_with_limit(max_body_size) {
                 Ok(Some(request)) => {
                     self.requests_handled += 1;
-                    println!("DEBUG: Request complete! Body size: {}", request.body.len());
                     return Ok(Some(request));
                 }
                 Ok(None) => {
                     // Need more data, continue
-                    println!("DEBUG: Need more data, continuing...");
                     return Ok(None);
                 }
                 Err(parse_error) => {
                     // Parsing error, close connection
-                    println!("DEBUG: Parse error: {}", parse_error);
                     return Err(io::Error::new(io::ErrorKind::InvalidData, parse_error));
                 }
             }
@@ -128,8 +121,11 @@ impl StreamingConnection {
 
     /// Try to parse request from current buffer without adding new data
     fn try_parse_request(&mut self) -> Result<Option<HttpRequest>, String> {
-        println!("DEBUG: try_parse_request - buffer total: {}, current state: {:?}",
-                self.buffer.len(), self.state);
+        self.try_parse_request_with_limit(None)
+    }
+
+    /// Try to parse request from current buffer with body size limit
+    fn try_parse_request_with_limit(&mut self, max_body_size: Option<usize>) -> Result<Option<HttpRequest>, String> {
 
         // Try to advance parsing based on current state
         loop {
@@ -137,7 +133,7 @@ impl StreamingConnection {
 
             match self.state.clone() {
                 ConnectionState::ReadingHeaders => {
-                    if let Some(request) = self.try_parse_headers()? {
+                    if let Some(request) = self.try_parse_headers_with_limit(max_body_size)? {
                         return Ok(Some(request));
                     }
                 }
@@ -175,8 +171,6 @@ impl StreamingConnection {
         // Add new data to buffer
         self.buffer.extend_from_slice(data);
 
-        println!("DEBUG: add_data - added {} bytes, buffer total: {}, current state: {:?}",
-                data.len(), self.buffer.len(), self.state);
 
         // Use the same parsing logic as try_parse_request
         self.try_parse_request()
@@ -184,18 +178,15 @@ impl StreamingConnection {
 
     /// Try to parse headers from buffer
     fn try_parse_headers(&mut self) -> Result<Option<HttpRequest>, String> {
+        self.try_parse_headers_with_limit(None)
+    }
+
+    /// Try to parse headers from buffer with body size limit
+    fn try_parse_headers_with_limit(&mut self, max_body_size: Option<usize>) -> Result<Option<HttpRequest>, String> {
         let header_separator = b"\r\n\r\n";
-
-        println!("DEBUG: try_parse_headers - buffer size: {}, parsed_position: {}",
-                self.buffer.len(), self.parsed_position);
-
-        // Debug: Show buffer content as string for inspection
-        let buffer_str = String::from_utf8_lossy(&self.buffer);
-        println!("DEBUG: buffer content: {:?}", buffer_str);
 
         // Look for end of headers
         let search_slice = &self.buffer[self.parsed_position..];
-        println!("DEBUG: Searching for header separator in slice of length: {}", search_slice.len());
 
         if let Some(headers_end) =
             self.find_sequence(search_slice, header_separator)
@@ -248,27 +239,23 @@ impl StreamingConnection {
             }
 
             if let Some(content_length_str) = headers.get("content-length") {
-                println!("DEBUG: Found Content-Length header: {}", content_length_str);
                 let content_length: usize = content_length_str
                     .parse()
                     .map_err(|_| "Invalid Content-Length")?;
 
-                println!("DEBUG: Parsed Content-Length: {}", content_length);
 
-                // Apply reasonable body size limits
-                const MAX_BODY_SIZE: usize = 10 * 1024 * 1024; // 10MB
-                if content_length > MAX_BODY_SIZE {
+                // Apply body size limits from config or default
+                let max_size = max_body_size.unwrap_or(10 * 1024 * 1024); // Default 10MB
+                if content_length > max_size {
                     self.state = ConnectionState::Error("Request body too large".to_string());
                     return Err("Request body too large".to_string());
                 }
 
                 if content_length == 0 {
                     // No body, request is complete
-                    println!("DEBUG: No body (Content-Length: 0), request complete");
                     self.state = ConnectionState::RequestComplete;
                     return Ok(Some(self.build_request()?));
                 } else {
-                    println!("DEBUG: Setting state to ReadingBody with expected_length: {}", content_length);
                     self.state = ConnectionState::ReadingBody {
                         expected_length: content_length,
                     };
@@ -280,7 +267,6 @@ impl StreamingConnection {
             self.state = ConnectionState::RequestComplete;
             return Ok(Some(self.build_request()?));
         } else {
-            println!("DEBUG: Header separator not found - need more data");
         }
 
         Ok(None) // Need more data for headers
@@ -290,8 +276,6 @@ impl StreamingConnection {
     fn try_parse_body(&mut self, expected_length: usize) -> Result<bool, String> {
         let available_body = self.buffer.len() - self.parsed_position;
 
-        println!("DEBUG: try_parse_body - need {} bytes, have {} bytes available",
-                expected_length, available_body);
 
         if available_body >= expected_length {
             // We have enough data for the complete body
@@ -408,18 +392,12 @@ impl StreamingConnection {
             return None;
         }
 
-        println!("DEBUG: find_sequence - haystack len: {}, needle len: {}", haystack.len(), needle.len());
-        println!("DEBUG: find_sequence - needle: {:?}", needle);
-        println!("DEBUG: find_sequence - last 10 bytes of haystack: {:?}",
-                &haystack[haystack.len().saturating_sub(10)..]);
 
         for i in 0..=(haystack.len() - needle.len()) {
             if haystack[i..i + needle.len()] == *needle {
-                println!("DEBUG: find_sequence - found at index: {}", i);
                 return Some(i);
             }
         }
-        println!("DEBUG: find_sequence - not found");
         None
     }
 

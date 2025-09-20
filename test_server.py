@@ -127,9 +127,9 @@ class ServerTester:
         """Test HTTP methods on both servers"""
         self.log("Testing HTTP methods...")
 
-        # Server1 - Full method support
-        methods = ["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"]
-        for method in methods:
+        # Server1 - Methods supported on root path (DELETE moved to /files/ route)
+        root_methods = ["GET", "POST", "PUT", "HEAD", "OPTIONS"]
+        for method in root_methods:
             try:
                 response = requests.request(method, f"http://127.0.0.1:{self.server1_port}/", timeout=5)
                 self.assert_test(
@@ -139,6 +139,17 @@ class ServerTester:
                 )
             except Exception as e:
                 self.assert_test(False, f"Server1 {method} Method", str(e))
+
+        # Test DELETE method on /files/ route to avoid deleting index.html
+        try:
+            response = requests.delete(f"http://127.0.0.1:{self.server1_port}/files/delete_test.txt", timeout=5)
+            self.assert_test(
+                response.status_code in [200, 404],  # 200 if file exists, 404 if already deleted
+                "Server1 DELETE Method",
+                f"Status: {response.status_code}"
+            )
+        except Exception as e:
+            self.assert_test(False, "Server1 DELETE Method", str(e))
 
         # Server2 - Restricted methods
         allowed_methods = ["GET", "POST", "HEAD"]

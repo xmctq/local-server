@@ -5,6 +5,7 @@ use super::socket::SocketManager;
 use crate::auth;
 use crate::cgi::CgiHandler;
 use crate::config::Config;
+use crate::error::ErrorPages;
 use crate::http::HttpResponse;
 use mio::{Interest, Token};
 use mio::net::TcpListener;
@@ -156,11 +157,22 @@ impl Server {
     }
 
     fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
-        println!("DEBUG: handle_client_data called for token {:?}", client_token);
 
         // Read and parse HTTP request from streaming connection
         let request_result = if let Some(connection) = self.connections.get_mut(&client_token) {
-            match connection.try_read() {
+            // Get the server port this connection is on
+            let server_port = connection.stream.local_addr()
+                .map(|addr| addr.port())
+                .unwrap_or(8080);
+
+            // Find server config to get body size limit
+            let server_config = self.config.servers.iter()
+                .find(|srv| srv.ports.contains(&server_port))
+                .unwrap_or(&self.config.servers[0]);
+
+            let max_body_size = server_config.client_max_body_size;
+
+            match connection.try_read_with_limit(max_body_size) {
                 Ok(Some(http_request)) => Some((Ok(http_request), connection.addr)), // Complete request parsed
                 Ok(None) => return Ok(()),                          // Partial request, wait for more
                 Err(e) => {
@@ -188,12 +200,28 @@ impl Server {
 
             let will_close = connection_requests >= 4 || client_wants_close; // Close after 5th request
 
+            // Find server config again to get error pages (we need the server port)
+            let server_port = self.connections.get(&client_token)
+                .and_then(|conn| conn.stream.local_addr().ok())
+                .map(|addr| addr.port())
+                .unwrap_or(8080);
+
+            let server_config = self.config.servers.iter()
+                .find(|srv| srv.ports.contains(&server_port))
+                .unwrap_or(&self.config.servers[0]);
+
+            // Create ErrorPages instance for this server config
+            let mut error_pages = ErrorPages::new();
+            if let Some(custom_pages) = &server_config.error_pages {
+                error_pages.load_custom_pages(custom_pages);
+            }
+
             //  Route the request
-            let mut response = match routing::route_request(&http_request, &client_addr, &self.config, &mut self.auth_manager, &mut self.cgi_handler) {
+            let mut response = match routing::route_request(&http_request, &client_addr, &self.config, &mut self.auth_manager, &mut self.cgi_handler, &error_pages) {
                 Ok(resp) => resp,
                 Err(err) => {
                     println!("Routing error: {}", err);
-                    HttpResponse::error(500, "Internal Server Error")
+                    HttpResponse::error_with_pages(500, "Internal Server Error", &error_pages)
                 }
             };
 
@@ -255,7 +283,6 @@ impl Server {
     /// Clean up a connection that's being closed
     fn handle_connection_close(&mut self, client_token: Token) {
         if let Some(mut connection) = self.connections.remove(&client_token) {
-            // println!("🔄 Request completed, closing connection token: {}", client_token.0);
             let _ = self.event_manager.deregister(&mut connection.stream);
             // TcpStream will be dropped automatically when ClientConnection is dropped
         }

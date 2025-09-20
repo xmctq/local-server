@@ -5,7 +5,7 @@
 // - Cookie setting
 
 use super::Headers;
-use crate::error::HttpError;
+use crate::error::{HttpError, ErrorPages};
 
 /// Represents an HTTP response
 #[derive(Debug, Clone)]
@@ -66,6 +66,41 @@ impl HttpResponse {
         };
 
         Self::from_error(http_error)
+    }
+
+    /// Error response with custom error pages
+    pub fn error_with_pages(code: u16, _message: &str, error_pages: &ErrorPages) -> Self {
+        let http_error = match code {
+            400 => HttpError::BadRequest,
+            401 => HttpError::Unauthorized,
+            403 => HttpError::Forbidden,
+            404 => HttpError::NotFound,
+            405 => HttpError::MethodNotAllowed,
+            413 => HttpError::PayloadTooLarge,
+            414 => HttpError::UriTooLong,
+            500 => HttpError::InternalServerError,
+            _ => HttpError::InternalServerError,
+        };
+
+        Self::from_error_with_pages(http_error, error_pages)
+    }
+
+    /// Create response from HttpError with custom error pages
+    pub fn from_error_with_pages(error: HttpError, error_pages: &ErrorPages) -> Self {
+        let body_content = error_pages.get_page(&error);
+
+        let mut headers = Headers::new();
+        headers.insert("Content-Type".into(), "text/html".into());
+        headers.insert("Content-Length".into(), body_content.len().to_string());
+        headers.insert("Connection".into(), "close".into());
+
+        HttpResponse {
+            version: "HTTP/1.1".to_string(),
+            status_code: error.status_code(),
+            reason_phrase: error.reason_phrase().to_string(),
+            headers,
+            body: body_content.into_bytes(),
+        }
     }
 
     pub fn redirect(location: &str) -> Self {

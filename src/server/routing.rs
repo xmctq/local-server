@@ -1,6 +1,7 @@
 use crate::auth::{AuthManager, AuthResult};
 use crate::cgi::{CgiHandler, parse_cgi_output};
 use crate::config::Config;
+use crate::error::ErrorPages;
 use crate::http::{HttpRequest, HttpResponse, Method};
 use crate::http::multipart::handle_file_upload;
 use crate::server::file_server::FileServer;
@@ -15,6 +16,7 @@ pub fn route_request(
     config: &Config,
     auth_manager: &mut AuthManager,
     cgi_handler: &mut CgiHandler,
+    error_pages: &ErrorPages,
 ) -> Result<HttpResponse, io::Error> {
     // Handle authentication routes first
     if request.uri == "/login" {
@@ -23,7 +25,7 @@ pub fn route_request(
         } else if request.method == Method::POST {
             return Ok(auth_manager.handle_login(request));
         } else {
-            return Ok(HttpResponse::error(405, "Method Not Allowed"));
+            return Ok(HttpResponse::error_with_pages(405, "Method Not Allowed", error_pages));
         }
     }
 
@@ -32,7 +34,7 @@ pub fn route_request(
         if request.method == Method::GET || request.method == Method::POST {
             return Ok(auth_manager.handle_logout(request));
         } else {
-            return Ok(HttpResponse::error(405, "Method Not Allowed"));
+            return Ok(HttpResponse::error_with_pages(405, "Method Not Allowed", error_pages));
         }
     }
 
@@ -53,7 +55,7 @@ pub fn route_request(
             }
             AuthResult::Unauthorized => {
                 // No valid session - return 401
-                return Ok(HttpResponse::error(401, "Unauthorized"));
+                return Ok(HttpResponse::error_with_pages(401, "Unauthorized", error_pages));
             }
         }
     }
@@ -108,9 +110,9 @@ pub fn route_request(
             .any(|route| request_path.starts_with(&route.path));
 
         if path_matches {
-            return Ok(HttpResponse::error(405, "Method Not Allowed"));
+            return Ok(HttpResponse::error_with_pages(405, "Method Not Allowed", error_pages));
         } else {
-            return Ok(HttpResponse::error(404, "Not Found"));
+            return Ok(HttpResponse::error_with_pages(404, "Not Found", error_pages));
         }
     }
 
@@ -150,26 +152,28 @@ pub fn route_request(
         })
         .unwrap_or(&config.servers[0]); // Final fallback to first server
 
-    let route = server_config.routes.iter()
-        .filter(|route| {
-            // Check path prefix match
-            request_path.starts_with(&route.path)
-            // Check allowed method
-            && route.methods.as_ref().map_or(true, |methods| methods.iter().any(|m| m.eq_ignore_ascii_case(request.method.as_str())))
-        })
-        .max_by_key(|route| route.path.len()); // Find the route with the longest matching path
+    // First, find all routes that match the path (ignoring method)
+    let matching_routes: Vec<_> = server_config.routes.iter()
+        .filter(|route| request_path.starts_with(&route.path))
+        .collect();
 
-    // Check if there's a path match but method mismatch (for 405 Method Not Allowed)
-    let path_matches = server_config
-        .routes
-        .iter()
-        .any(|route| request_path.starts_with(&route.path));
+    // Check if any path matches
+    let path_matches = !matching_routes.is_empty();
+
+    // Find the most specific route (longest path) regardless of method
+    let best_route = matching_routes.iter()
+        .max_by_key(|route| route.path.len());
+
+    // Check if the best route supports the method
+    let route = if let Some(best) = best_route {
+        let method_match = best.methods.as_ref().map_or(true, |methods|
+            methods.iter().any(|m| m.eq_ignore_ascii_case(request.method.as_str())));
+        if method_match { Some(best) } else { None }
+    } else {
+        None
+    };
 
     if let Some(route) = route {
-        println!("DEBUG: Route matched: path={}, has_cgi_ext={}, has_cgi_path={}",
-            route.path,
-            route.cgi_extension.is_some(),
-            route.cgi_path.is_some());
         if let Some(target) = &route.redirect {
             let response = HttpResponse::redirect(target);
             return Ok(response);
@@ -242,8 +246,7 @@ pub fn route_request(
         }
 
         // Handle CGI execution first if configured
-        if let (Some(cgi_extension), Some(cgi_path)) = (&route.cgi_extension, &route.cgi_path) {
-            println!("DEBUG: CGI route matched, checking extension: {}", cgi_extension);
+        if let (Some(cgi_extension), Some(_cgi_path)) = (&route.cgi_extension, &route.cgi_path) {
             // Check if the requested file has the CGI extension
             let mut file_path = &request_path[route.path.len()..]; // Extract the file path from the URI by removing the route prefix
             if file_path.is_empty() || file_path == "/" {
@@ -301,11 +304,11 @@ pub fn route_request(
                         }
                         Err(err) => {
                             println!("CGI execution failed: {}", err);
-                            return Ok(HttpResponse::error(500, "CGI execution failed"));
+                            return Ok(HttpResponse::error_with_pages(500, "CGI execution failed", error_pages));
                         }
                     }
                 } else {
-                    return Ok(HttpResponse::error(404, "CGI script not found"));
+                    return Ok(HttpResponse::error_with_pages(404, "CGI script not found", error_pages));
                 }
             }
         }
@@ -350,7 +353,7 @@ pub fn route_request(
                                 _ => 500, // All other errors map to 500 Internal Server Error
                             };
                             let message = err.to_string();
-                            return Ok(HttpResponse::error(code, &message));
+                            return Ok(HttpResponse::error_with_pages(code, &message, error_pages));
                         }
                     }
                 }
@@ -365,7 +368,7 @@ pub fn route_request(
                                     return Ok(HttpResponse::ok(message.as_bytes(), "text/plain"));
                                 }
                                 Err(error) => {
-                                    return Ok(HttpResponse::error(400, &error));
+                                    return Ok(HttpResponse::error_with_pages(400, &error, error_pages));
                                 }
                             }
                         }
@@ -401,7 +404,7 @@ pub fn route_request(
                                 _ => 500,
                             };
                             let message = err.to_string();
-                            return Ok(HttpResponse::error(code, &message));
+                            return Ok(HttpResponse::error_with_pages(code, &message, error_pages));
                         }
                     }
                 }
@@ -429,7 +432,7 @@ pub fn route_request(
                     {
                         Ok(mut file) => {
                             if let Err(_e) = file.write_all(&request.body) {
-                                return Ok(HttpResponse::error(500, "Failed to write file"));
+                                return Ok(HttpResponse::error_with_pages(500, "Failed to write file", error_pages));
                             }
                             let msg = if created {
                                 "File created"
@@ -450,7 +453,7 @@ pub fn route_request(
                                 403 => "Permission denied",
                                 _ => "Internal server error",
                             };
-                            return Ok(HttpResponse::error(code, msg));
+                            return Ok(HttpResponse::error_with_pages(code, msg, error_pages));
                         }
                     }
                 }
@@ -479,7 +482,7 @@ pub fn route_request(
                                 403 => "Permission denied",
                                 _ => "Internal server error",
                             };
-                            return Ok(HttpResponse::error(code, msg));
+                            return Ok(HttpResponse::error_with_pages(code, msg, error_pages));
                         }
                     }
                 }
@@ -489,7 +492,7 @@ pub fn route_request(
                 }
                 Method::Unknown(_) => {
                     // This should not reach here as we handle Unknown methods earlier
-                    return Ok(HttpResponse::error(405, "Method Not Allowed"));
+                    return Ok(HttpResponse::error_with_pages(405, "Method Not Allowed", error_pages));
                 }
             }
         }
@@ -498,8 +501,8 @@ pub fn route_request(
 
     // If path matches but method doesn't, return 405 Method Not Allowed
     if path_matches {
-        return Ok(HttpResponse::error(405, "Method Not Allowed"));
+        return Ok(HttpResponse::error_with_pages(405, "Method Not Allowed", error_pages));
     }
 
-    Ok(HttpResponse::error(404, "Not Found"))
+    Ok(HttpResponse::error_with_pages(404, "Not Found", error_pages))
 }

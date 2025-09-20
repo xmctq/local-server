@@ -28,5 +28,4 @@ mod utils;
 
 // Public API - re-export the main types
 pub use handler::CgiHandler;
-pub use request::CgiRequest;
 pub use utils::parse_cgi_output;
