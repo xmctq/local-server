@@ -8,11 +8,6 @@ use std::io;
 pub struct FileServer;
 
 impl FileServer {
-    /// Serve a static file or directory listing from the given root directory
-    /// Returns (file contents, MIME type, HTTP status code)
-    pub fn serve_file(root: &str, path: &str) -> io::Result<(Vec<u8>, String, u16)> {
-        Self::serve_file_with_options(root, path, false, "index.html")
-    }
 
     /// Serve a static file or directory listing with configurable options
     /// Returns (file contents, MIME type, HTTP status code)
@@ -358,8 +353,4 @@ impl FileServer {
         }
     }
 
-    /// Check if a directory should show listings (updated to use route config)
-    pub fn should_show_directory_listing(route_config: Option<bool>) -> bool {
-        route_config.unwrap_or(false)
-    }
 }

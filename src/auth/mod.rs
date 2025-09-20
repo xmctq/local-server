@@ -16,6 +16,7 @@ pub enum AuthResult {
 pub struct Session {
     pub token: String,
     pub username: String,
+    #[allow(dead_code)]
     pub created_at: u64,
     pub expires_at: u64,
 }
@@ -162,6 +163,7 @@ impl AuthManager {
     }
 
     /// Check if request is authorized (legacy method for backward compatibility)
+    #[allow(dead_code)]
     pub fn is_authorized(&mut self, request: &HttpRequest) -> bool {
         matches!(self.check_authorization(request), AuthResult::Authorized)
     }

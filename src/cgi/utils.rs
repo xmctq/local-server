@@ -37,18 +37,7 @@ pub fn url_decode(input: &str) -> Result<Cow<str>, std::fmt::Error> {
     Ok(Cow::Owned(result))
 }
 
-/// Check if a string is a valid CGI script path
-pub fn is_valid_script_path(path: &str) -> bool {
-    // Basic validation - no directory traversal, reasonable length
-    !path.contains("..") && path.len() < 1000 && !path.is_empty()
-}
 
-/// Extract file extension from a path
-pub fn get_file_extension(path: &str) -> Option<&str> {
-    std::path::Path::new(path)
-        .extension()
-        .and_then(|ext| ext.to_str())
-}
 
 /// Parse CGI script output into HttpResponse
 pub fn parse_cgi_output(output: Vec<u8>) -> HttpResponse {

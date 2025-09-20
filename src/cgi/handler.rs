@@ -6,6 +6,7 @@ use crate::cgi::interpreter;
 use crate::cgi::request::CgiRequest;
 
 pub struct CgiHandler {
+    #[allow(dead_code)]
     pub cgi_timeout: u64, // Timeout in seconds
 }
 

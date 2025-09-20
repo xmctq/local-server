@@ -28,11 +28,3 @@ pub fn get_interpreter(script_path: &str) -> Result<Option<&'static str>, io::Er
     }
 }
 
-/// Check if a script extension is supported
-pub fn is_supported_extension(script_path: &str) -> bool {
-    let path = Path::new(script_path);
-    match path.extension().and_then(OsStr::to_str) {
-        Some("py") | Some("php") | Some("pl") | Some("rb") | Some("sh") => true,
-        _ => false,
-    }
-}

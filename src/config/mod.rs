@@ -66,6 +66,7 @@ impl Config {
         }
     }
 
+    #[allow(dead_code)]
     pub fn default() -> Self {
         Config {
             servers: vec![ServerConfig {

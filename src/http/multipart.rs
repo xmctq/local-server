@@ -6,6 +6,7 @@ use std::collections::HashMap;
 #[derive(Debug, Clone)]
 pub struct MultipartFile {
     pub filename: String,     // "photo.jpg"
+    #[allow(dead_code)]
     pub content_type: String, // "image/jpeg"
     pub data: Vec<u8>,        // actual file bytes
 }

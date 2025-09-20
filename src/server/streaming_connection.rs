@@ -56,10 +56,6 @@ impl StreamingConnection {
         })
     }
 
-    /// Try to read data from socket and parse HTTP request
-    pub fn try_read(&mut self) -> io::Result<Option<HttpRequest>> {
-        self.try_read_with_limit(None)
-    }
 
     /// Try to read data from socket and parse HTTP request with body size limit
     pub fn try_read_with_limit(&mut self, max_body_size: Option<usize>) -> io::Result<Option<HttpRequest>> {
@@ -119,10 +115,6 @@ impl StreamingConnection {
         }
     }
 
-    /// Try to parse request from current buffer without adding new data
-    fn try_parse_request(&mut self) -> Result<Option<HttpRequest>, String> {
-        self.try_parse_request_with_limit(None)
-    }
 
     /// Try to parse request from current buffer with body size limit
     fn try_parse_request_with_limit(&mut self, max_body_size: Option<usize>) -> Result<Option<HttpRequest>, String> {
@@ -166,20 +158,7 @@ impl StreamingConnection {
         Ok(None) // Need more data
     }
 
-    /// Add new data from socket read and attempt to parse
-    fn add_data(&mut self, data: &[u8]) -> Result<Option<HttpRequest>, String> {
-        // Add new data to buffer
-        self.buffer.extend_from_slice(data);
 
-
-        // Use the same parsing logic as try_parse_request
-        self.try_parse_request()
-    }
-
-    /// Try to parse headers from buffer
-    fn try_parse_headers(&mut self) -> Result<Option<HttpRequest>, String> {
-        self.try_parse_headers_with_limit(None)
-    }
 
     /// Try to parse headers from buffer with body size limit
     fn try_parse_headers_with_limit(&mut self, max_body_size: Option<usize>) -> Result<Option<HttpRequest>, String> {
