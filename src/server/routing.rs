@@ -1,6 +1,5 @@
 use crate::auth::{AuthManager, AuthResult};
 use crate::cgi::{CgiHandler, parse_cgi_output};
-use crate::config::Config;
 use crate::error::ErrorPages;
 use crate::http::{HttpRequest, HttpResponse, Method};
 use crate::http::multipart::handle_file_upload;
@@ -13,7 +12,7 @@ use std::net::SocketAddr;
 pub fn route_request(
     request: &HttpRequest,
     client_addr: &SocketAddr,
-    config: &Config,
+    server_config: &crate::config::ServerConfig,
     auth_manager: &mut AuthManager,
     cgi_handler: &mut CgiHandler,
     error_pages: &ErrorPages,
@@ -68,42 +67,6 @@ pub fn route_request(
     // First check if it's an unknown method
     if let Method::Unknown(_) = request.method {
         // Check if there's a path match but method is unsupported (405 Method Not Allowed)
-        let host_header = request
-            .headers
-            .get("host")
-            .map(|s| s.as_str())
-            .unwrap_or("");
-
-        // First try to match server_name
-        let server_config = config
-            .servers
-            .iter()
-            .find(|srv| {
-                if let Some(ref server_name) = srv.server_name {
-                    server_name == host_header
-                } else {
-                    false
-                }
-            })
-            .or_else(|| {
-                // If no server_name matches, find first server for this host:port
-                // Extract host and port from host_header
-                let (host_part, port_part) = if let Some(colon_pos) = host_header.find(':') {
-                    (&host_header[..colon_pos], Some(&host_header[colon_pos + 1..]))
-                } else {
-                    (host_header, None)
-                };
-
-                let requested_port = port_part
-                    .and_then(|p| p.parse::<u16>().ok())
-                    .unwrap_or(80); // Default to port 80 if no port specified
-
-                config.servers.iter().find(|srv| {
-                    srv.host == host_part && srv.ports.contains(&requested_port)
-                })
-            })
-            .unwrap_or(&config.servers[0]); // Final fallback to first server
-
         let path_matches = server_config
             .routes
             .iter()
@@ -115,42 +78,6 @@ pub fn route_request(
             return Ok(HttpResponse::error_with_pages(404, "Not Found", error_pages));
         }
     }
-
-    let host_header = request
-        .headers
-        .get("host")
-        .map(|s| s.as_str())
-        .unwrap_or("");
-
-    // First try to match server_name
-    let server_config = config
-        .servers
-        .iter()
-        .find(|srv| {
-            if let Some(ref server_name) = srv.server_name {
-                server_name == host_header
-            } else {
-                false
-            }
-        })
-        .or_else(|| {
-            // If no server_name matches, find first server for this host:port
-            // Extract host and port from host_header
-            let (host_part, port_part) = if let Some(colon_pos) = host_header.find(':') {
-                (&host_header[..colon_pos], Some(&host_header[colon_pos + 1..]))
-            } else {
-                (host_header, None)
-            };
-
-            let requested_port = port_part
-                .and_then(|p| p.parse::<u16>().ok())
-                .unwrap_or(80); // Default to port 80 if no port specified
-
-            config.servers.iter().find(|srv| {
-                srv.host == host_part && srv.ports.contains(&requested_port)
-            })
-        })
-        .unwrap_or(&config.servers[0]); // Final fallback to first server
 
     // First, find all routes that match the path (ignoring method)
     let matching_routes: Vec<_> = server_config.routes.iter()

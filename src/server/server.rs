@@ -250,14 +250,42 @@ impl VirtualHostManager {
 
             let will_close = connection_requests >= 4 || client_wants_close; // Close after 5th request
 
-            // Find server config again to get error pages (we need the server port)
+            // Find server config using virtual host resolution (Host header + port)
             let server_port = self.connections.get(&client_token)
                 .and_then(|conn| conn.stream.local_addr().ok())
                 .map(|addr| addr.port())
                 .unwrap_or(8080);
 
+            // Extract Host header for virtual host matching
+            let host_header = http_request.headers.get("host")
+                .map(|s| s.as_str())
+                .unwrap_or("");
+
+            // Parse host header to separate hostname and port
+            let (host_part, _) = if let Some(colon_pos) = host_header.find(':') {
+                (&host_header[..colon_pos], Some(&host_header[colon_pos + 1..]))
+            } else {
+                (host_header, None)
+            };
+
+            // Virtual host resolution:
+            // 1. First try to match server_name against hostname from Host header
+            // 2. If no match, find first server that listens on this port (default for this port)
             let server_config = self.config.servers.iter()
-                .find(|srv| srv.ports.contains(&server_port))
+                .find(|srv| {
+                    // Check if server_name matches the hostname from Host header
+                    if let Some(ref server_name) = srv.server_name {
+                        srv.ports.contains(&server_port) &&
+                        (server_name == host_header || server_name == host_part)
+                    } else {
+                        false
+                    }
+                })
+                .or_else(|| {
+                    // Fallback: first server that listens on this port
+                    self.config.servers.iter()
+                        .find(|srv| srv.ports.contains(&server_port))
+                })
                 .unwrap_or(&self.config.servers[0]);
 
             // Create ErrorPages instance for this server config
@@ -266,8 +294,8 @@ impl VirtualHostManager {
                 error_pages.load_custom_pages(custom_pages);
             }
 
-            //  Route the request
-            let mut response = match routing::route_request(&http_request, &client_addr, &self.config, &mut self.auth_manager, &mut self.cgi_handler, &error_pages) {
+            //  Route the request using the selected server config
+            let mut response = match routing::route_request(&http_request, &client_addr, server_config, &mut self.auth_manager, &mut self.cgi_handler, &error_pages) {
                 Ok(resp) => resp,
                 Err(err) => {
                     println!("Routing error: {}", err);

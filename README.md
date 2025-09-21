@@ -5,7 +5,7 @@ A high-performance HTTP/1.1 server written in Rust using event-driven I/O multip
 ## Quick Start
 
 ```bash
-# Build and run the server
+# Build and run the server (with pre-set configurations)
 cargo run --bin server
 
 # Or with custom config
@@ -164,31 +164,47 @@ poll.poll(&mut self.events, timeout)?; // Single poll call
 **Key Differences:**
 - **Server1 (Production)**: Full HTTP method support, 1MB body limit, authentication system
 - **Server2 (Development)**: Restricted methods, 2MB body limit, directory listing enabled
-- **Port Overlap**: 8082 is configured for both servers (auto-resolves to next available port)
+- **Virtual Hosting**: Port 8082 is shared between both servers using hostname-based routing
 
-#### **Multiple Hostnames Test**
+#### **Multiple Hostnames Test - Virtual Hosting**
 **Q: Setup multiple servers with different hostnames to confirm server correctly distinguishes between requests for different hostnames on same IP:port**
 
-**A:** Test hostname-based virtual hosting:
+**A:** Test hostname-based virtual hosting on shared ports:
 ```bash
-# Test different hostnames resolving to same IP:port but different servers
-curl --resolve test.com:8080:127.0.0.1 http://test.com/
-# Expected: Server1 content (production)
+# Test 1: Server1 via hostname on shared port 8082
+curl --resolve server1:8082:127.0.0.1 http://server1:8082/
+# Expected: Server1 content (blue theme, "Production Server")
 
-curl --resolve dev.local:8083:127.0.0.1 http://dev.local/
-# Expected: Server2 content (development)
+# Test 2: Server2 via hostname on shared port 8082
+curl --resolve server2:8082:127.0.0.1 http://server2:8082/
+# Expected: Server2 content (orange theme, "Development Server")
 
-curl --resolve api.example:8080:127.0.0.1 http://api.example/
-# Expected: Server1 content (production handles unknown hostnames)
+# Test 3: Direct IP on port 8082 (should default to first server = server1)
+curl http://127.0.0.1:8082/
+# Expected: Server1 (fallback behavior for unknown hostnames)
 
-# Test with explicit Host headers
-curl -H "Host: production.local" http://127.0.0.1:8080/
-curl -H "Host: dev.local" http://127.0.0.1:8083/
+# Test 4: Server2 on its dedicated port
+curl http://127.0.0.1:8083/
+# Expected: Server2 content
 
-# Verify servers distinguish between hostnames correctly
-curl -i --resolve prod.com:8080:127.0.0.1 http://prod.com/ | grep "Server 1"
-curl -i --resolve dev.com:8083:127.0.0.1 http://dev.com/ | grep "Server 2"
+# Test 5: Test with arbitrary hostname (should fallback to first server on that port)
+curl --resolve test.com:8082:127.0.0.1 http://test.com:8082/
+# Expected: Server1 (fallback behavior)
+
+# Test 6: Verify servers distinguish between hostnames correctly
+curl -s --resolve server1:8082:127.0.0.1 http://server1:8082/ | grep "Server 1"
+curl -s --resolve server2:8082:127.0.0.1 http://server2:8082/ | grep "Server 2"
+
+# Test 7: Test with Host headers directly
+curl -H "Host: server1" http://127.0.0.1:8082/
+curl -H "Host: server2" http://127.0.0.1:8082/
 ```
+
+**Virtual Host Configuration:**
+- **Port 8082** is shared between Server1 and Server2
+- **server1** hostname routes to Server1 (production config)
+- **server2** hostname routes to Server2 (development config)
+- **Unknown hostnames** fallback to first server configured for that port
 
 #### **Custom Error Pages with Fallback System**
 **Three-Tier Error Page System:**
