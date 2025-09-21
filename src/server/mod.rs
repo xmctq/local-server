@@ -14,6 +14,6 @@ mod file_server;
 mod server;
 mod routing;
 
-// Export the main Server struct for use by main.rs
-pub use server::Server;
+// Export the main VirtualHostManager struct for use by main.rs
+pub use server::VirtualHostManager;
 

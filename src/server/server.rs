@@ -8,11 +8,13 @@ use crate::config::Config;
 use crate::error::ErrorPages;
 use crate::http::HttpResponse;
 use mio::{Interest, Token};
+use std::io::Write;
 use mio::net::TcpListener;
 use std::collections::HashMap;
 use std::io;
 
-pub struct Server {
+// Aka the main server that manages virtual hosts, connections, and events
+pub struct VirtualHostManager {
     config: Config,
     socket_manager: SocketManager,
     event_manager: EventManager,
@@ -23,12 +25,12 @@ pub struct Server {
     next_token_id: usize,                          // Monotonic counter for unique tokens
 }
 
-impl Server {
+impl VirtualHostManager {
     pub fn new(config: Config) -> io::Result<Self> {
         let socket_manager = SocketManager::new();
         let event_manager = EventManager::new()?;
 
-        Ok(Server {
+        Ok(VirtualHostManager {
             config,
             socket_manager,
             event_manager,
@@ -41,7 +43,10 @@ impl Server {
     }
 
     pub fn run(&mut self) -> Result<(), io::Error> {
-        println!("🚀 Starting server...");
+        println!("🚀 Starting virtual host manager...");
+
+        // Print server configuration details
+        self.print_server_info();
 
         // 1. Create listening sockets
         self.socket_manager.create_listeners(&self.config)?; // Bind listeners to ports from config
@@ -49,10 +54,55 @@ impl Server {
         // 2. Register listeners with event system
         self.setup_event_polling()?; // Add to mio Poll
 
-        println!("✅ Server ready! Listening for connections...");
+        println!("✅ Virtual host manager ready! Listening for connections...");
 
         // 3. Start main loop
         self.event_loop() // Wait for events and handle them
+    }
+
+    /// Print detailed virtual host configuration information
+    fn print_server_info(&self) {
+        println!("\n📊 Virtual Host Configuration:");
+        println!("==============================");
+        println!("Total virtual hosts configured: {}", self.config.servers.len());
+
+        for (i, server) in self.config.servers.iter().enumerate() {
+            println!("\n🖥️  Virtual Host {} Configuration:", i + 1);
+            println!("   Server Name: {}", server.server_name.as_deref().unwrap_or("Default"));
+            println!("   Host: {}", server.host);
+            println!("   Ports: {:?}", server.ports);
+            let max_body_size = server.client_max_body_size.unwrap_or(1024 * 1024);
+            println!("   Max Body Size: {} bytes ({:.2} MB)",
+                max_body_size,
+                max_body_size as f64 / (1024.0 * 1024.0)
+            );
+
+            if let Some(error_pages) = &server.error_pages {
+                println!("   Custom Error Pages: {:?}", error_pages);
+            }
+
+            println!("   Routes ({}):", server.routes.len());
+            for route in &server.routes {
+                println!("     📁 {} -> {} (Methods: {:?})",
+                    route.path,
+                    route.root.as_deref().unwrap_or("N/A"),
+                    route.methods
+                );
+                if let Some(index) = &route.index {
+                    println!("        Index: {}", index);
+                }
+                if let Some(cgi_ext) = &route.cgi_extension {
+                    println!("        CGI Extension: .{}", cgi_ext);
+                    if let Some(cgi_path) = &route.cgi_path {
+                        println!("        CGI Interpreter: {}", cgi_path);
+                    }
+                }
+                if route.directory_listing.unwrap_or(false) {
+                    println!("        Directory Listing: Enabled");
+                }
+            }
+        }
+        println!("\n========================\n");
     }
 
     /// Register all listening sockets with the event manager
@@ -266,10 +316,25 @@ impl Server {
                 println!("Failed to parse HTTP request: {}", err);
                 if let Some(connection) = self.connections.get_mut(&client_token) {
                     let response = HttpResponse::error(status_code, status_message);
-                    let _ = connection.send_response(&response.to_bytes());
+                    if let Err(_) = connection.send_response(&response.to_bytes()) {
+                        // If send fails, close immediately
+                        self.handle_connection_close(client_token);
+                        return Ok(());
+                    }
+
+                    // For body size errors, try to flush and give client time to read response
+                    if status_code == 413 {
+                        if let Err(_) = connection.stream.flush() {
+                            // If flush fails, close connection
+                            self.handle_connection_close(client_token);
+                            return Ok(());
+                        }
+                        // Don't close immediately for 413 errors - let client read the response
+                        return Ok(());
+                    }
                 }
 
-                // Close connection on parse error
+                // Close connection on other parse errors
                 self.handle_connection_close(client_token);
             }
         }

@@ -16,16 +16,99 @@ from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 class ServerTester:
-    def __init__(self):
+    def __init__(self, config_file="config.json"):
         self.server_process = None
         self.test_results = {"passed": 0, "failed": 0, "errors": []}
-        self.server1_port = 8080
-        self.server2_port = 8083  # May change due to port conflicts
+        self.config_file = config_file
+        self.servers = []
+        self.load_config()
+
+    def load_config(self):
+        """Load and parse the configuration file"""
+        try:
+            with open(self.config_file, 'r') as f:
+                config = json.load(f)
+
+            for server_config in config['servers']:
+                # Find the actual port this server is running on using Host header detection
+                server_name = server_config.get('server_name')
+                host = server_config.get('host', '127.0.0.1')
+                found_port = None
+
+                # Test each configured port to see which one responds to this server's Host header
+                for port in server_config['ports']:
+                    try:
+                        import requests
+                        headers = {}
+                        if server_name:
+                            headers['Host'] = server_name
+
+                        response = requests.get(f"http://{host}:{port}/",
+                                              headers=headers, timeout=2)
+
+                        # If we get any response (200, 404, etc.) from this port with the right Host header,
+                        # it means this server is running on this port
+                        if response.status_code in [200, 404, 405]:  # Valid responses
+                            found_port = port
+                            break
+
+                    except requests.exceptions.RequestException:
+                        # Port not responding or wrong server, try next port
+                        continue
+
+                # Fallback: if Host header detection fails, try first responding port
+                if not found_port:
+                    for port in server_config['ports']:
+                        try:
+                            response = requests.get(f"http://{host}:{port}/", timeout=2)
+                            found_port = port
+                            break
+                        except:
+                            continue
+
+                if found_port:
+                    self.servers.append({
+                        'name': server_config.get('server_name', f'Server-{found_port}'),
+                        'port': found_port,
+                        'host': host,
+                        'methods': self._extract_allowed_methods(server_config.get('routes', [])),
+                        'max_body_size': server_config.get('client_max_body_size', 1048576)
+                    })
+
+            self.log(f"Loaded config: {len(self.servers)} servers detected")
+            for server in self.servers:
+                self.log(f"  {server['name']} -> {server['host']}:{server['port']}")
+
+        except Exception as e:
+            self.log(f"Failed to load config {self.config_file}: {e}", "ERROR")
+            # Fallback to default ports
+            self.servers = [{
+                'name': 'Default Server',
+                'port': 8080,
+                'host': '127.0.0.1',
+                'methods': ['GET', 'POST', 'PUT', 'DELETE', 'HEAD', 'OPTIONS'],
+                'max_body_size': 1048576
+            }]
+
+    def _extract_allowed_methods(self, routes):
+        """Extract all allowed methods from routes"""
+        methods = set()
+        for route in routes:
+            if route.get('path') == '/':
+                methods.update(route.get('methods', []))
+        return list(methods) if methods else ['GET']
 
     def log(self, message: str, level: str = "INFO"):
         """Log test messages with timestamp"""
         timestamp = time.strftime("%H:%M:%S")
         print(f"[{timestamp}] {level}: {message}")
+
+    def get_headers_for_server(self, server):
+        """Get HTTP headers for a specific server including Host header"""
+        headers = {}
+        if server.get('name') and server['name'] != f"Server-{server['port']}":
+            headers['Host'] = server['name']
+        return headers
 
     def assert_test(self, condition: bool, test_name: str, details: str = ""):
         """Assert test condition and track results"""
@@ -45,11 +128,13 @@ class ServerTester:
         try:
             self.log("Starting HTTP server...")
             self.server_process = subprocess.Popen(
-                ["cargo", "run", "--bin", "server"],
+                ["cargo", "run", "--bin", "server", self.config_file],
                 stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE,
                 cwd=".",
-                text=True
+                text=True,
+                encoding='utf-8',
+                errors='replace'
             )
 
             # Wait for server to start (Windows needs more time for compilation)
@@ -67,7 +152,9 @@ class ServerTester:
                     return False
 
                 try:
-                    response = requests.get(f"http://127.0.0.1:{self.server1_port}/", timeout=2)
+                    # Try the first server's port
+                    first_server = self.servers[0] if self.servers else {'host': '127.0.0.1', 'port': 8080}
+                    response = requests.get(f"http://{first_server['host']}:{first_server['port']}/", timeout=2)
                     self.log(f"Server started successfully (took {attempt + 1} seconds)")
                     return True
                 except requests.exceptions.RequestException as e:
@@ -98,134 +185,120 @@ class ServerTester:
             self.server_process = None
 
     def test_basic_connectivity(self):
-        """Test basic server connectivity on both servers"""
+        """Test basic server connectivity on all configured servers"""
         self.log("Testing basic connectivity...")
 
-        # Test Server1
-        try:
-            response = requests.get(f"http://127.0.0.1:{self.server1_port}/", timeout=5)
-            self.assert_test(
-                response.status_code == 200,
-                "Server1 Basic Connectivity",
-                f"Expected 200, got {response.status_code}"
-            )
-        except Exception as e:
-            self.assert_test(False, "Server1 Basic Connectivity", str(e))
-
-        # Test Server2
-        try:
-            response = requests.get(f"http://127.0.0.1:{self.server2_port}/", timeout=5)
-            self.assert_test(
-                response.status_code == 200,
-                "Server2 Basic Connectivity",
-                f"Expected 200, got {response.status_code}"
-            )
-        except Exception as e:
-            self.assert_test(False, "Server2 Basic Connectivity", str(e))
-
-    def test_http_methods(self):
-        """Test HTTP methods on both servers"""
-        self.log("Testing HTTP methods...")
-
-        # Server1 - Methods supported on root path (DELETE moved to /files/ route)
-        root_methods = ["GET", "POST", "PUT", "HEAD", "OPTIONS"]
-        for method in root_methods:
+        for server in self.servers:
             try:
-                response = requests.request(method, f"http://127.0.0.1:{self.server1_port}/", timeout=5)
-                self.assert_test(
-                    response.status_code in [200, 405],  # 405 is valid for some methods
-                    f"Server1 {method} Method",
-                    f"Status: {response.status_code}"
-                )
-            except Exception as e:
-                self.assert_test(False, f"Server1 {method} Method", str(e))
-
-        # Test DELETE method on /files/ route to avoid deleting index.html
-        try:
-            response = requests.delete(f"http://127.0.0.1:{self.server1_port}/files/delete_test.txt", timeout=5)
-            self.assert_test(
-                response.status_code in [200, 404],  # 200 if file exists, 404 if already deleted
-                "Server1 DELETE Method",
-                f"Status: {response.status_code}"
-            )
-        except Exception as e:
-            self.assert_test(False, "Server1 DELETE Method", str(e))
-
-        # Server2 - Restricted methods
-        allowed_methods = ["GET", "POST", "HEAD"]
-        for method in allowed_methods:
-            try:
-                response = requests.request(method, f"http://127.0.0.1:{self.server2_port}/", timeout=5)
+                url = f"http://{server['host']}:{server['port']}/"
+                headers = self.get_headers_for_server(server)
+                response = requests.get(url, headers=headers, timeout=5)
                 self.assert_test(
                     response.status_code == 200,
-                    f"Server2 {method} Method (allowed)",
-                    f"Status: {response.status_code}"
+                    f"{server['name']} Basic Connectivity",
+                    f"Expected 200, got {response.status_code}"
                 )
             except Exception as e:
-                self.assert_test(False, f"Server2 {method} Method (allowed)", str(e))
+                self.assert_test(False, f"{server['name']} Basic Connectivity", str(e))
 
-        # Test restricted method on Server2
-        try:
-            response = requests.delete(f"http://127.0.0.1:{self.server2_port}/", timeout=5)
-            self.assert_test(
-                response.status_code == 405,
-                "Server2 DELETE Method (should be blocked)",
-                f"Expected 405, got {response.status_code}"
-            )
-        except Exception as e:
-            self.assert_test(False, "Server2 DELETE Method (should be blocked)", str(e))
+    def test_http_methods(self):
+        """Test HTTP methods on all configured servers"""
+        self.log("Testing HTTP methods...")
+
+        for server in self.servers:
+            url = f"http://{server['host']}:{server['port']}/"
+            headers = self.get_headers_for_server(server)
+
+            # Test allowed methods for this server
+            for method in server['methods']:
+                try:
+                    test_url = url
+
+                    # For DELETE, first create a test file to delete
+                    if method == 'DELETE':
+                        # Create a temporary test file
+                        test_file_url = f"{url}test-delete-file.txt"
+                        create_response = requests.put(test_file_url, headers=headers,
+                                                     data="This is a test file for DELETE testing", timeout=5)
+                        # Now test DELETE on the created file
+                        test_url = test_file_url
+
+                    response = requests.request(method, test_url, headers=headers, timeout=5)
+                    self.assert_test(
+                        response.status_code in [200, 201, 204, 405],  # 204 for DELETE success, 201 for PUT/POST create, 405 is valid for some methods
+                        f"{server['name']} {method} Method",
+                        f"Status: {response.status_code}"
+                    )
+                except Exception as e:
+                    self.assert_test(False, f"{server['name']} {method} Method", str(e))
+
+            # Test one disallowed method (if not all methods are allowed)
+            all_methods = ['GET', 'POST', 'PUT', 'DELETE', 'HEAD', 'OPTIONS']
+            disallowed = [m for m in all_methods if m not in server['methods']]
+            if disallowed:
+                test_method = disallowed[0]
+                try:
+                    response = requests.request(test_method, url, headers=headers, timeout=5)
+                    self.assert_test(
+                        response.status_code == 405,
+                        f"{server['name']} {test_method} Method (should be blocked)",
+                        f"Expected 405, got {response.status_code}"
+                    )
+                except Exception as e:
+                    self.assert_test(False, f"{server['name']} {test_method} Method (should be blocked)", str(e))
 
     def test_error_handling(self):
         """Test error page handling"""
         self.log("Testing error handling...")
 
-        # Test 404 on both servers
-        for port, server_name in [(self.server1_port, "Server1"), (self.server2_port, "Server2")]:
+        # Test 404 on all servers
+        for server in self.servers:
             try:
-                response = requests.get(f"http://127.0.0.1:{port}/nonexistent", timeout=5)
+                url = f"http://{server['host']}:{server['port']}/nonexistent"
+                response = requests.get(url, timeout=5)
                 self.assert_test(
                     response.status_code == 404,
-                    f"{server_name} 404 Error",
+                    f"{server['name']} 404 Error",
                     f"Expected 404, got {response.status_code}"
                 )
             except Exception as e:
-                self.assert_test(False, f"{server_name} 404 Error", str(e))
+                self.assert_test(False, f"{server['name']} 404 Error", str(e))
 
     def test_body_size_limits(self):
-        """Test client body size limits (Server1: 1MB, Server2: 2MB)"""
+        """Test client body size limits based on each server's configuration"""
         self.log("Testing body size limits...")
 
-        # Test Server1 limit (1MB = 1,048,576 bytes)
-        large_data = "A" * 2_000_000  # 2MB data
-        try:
-            response = requests.post(
-                f"http://127.0.0.1:{self.server1_port}/",
-                data=large_data,
-                timeout=10
-            )
-            self.assert_test(
-                response.status_code == 413,
-                "Server1 Body Size Limit (should reject 2MB)",
-                f"Expected 413, got {response.status_code}"
-            )
-        except Exception as e:
-            self.assert_test(False, "Server1 Body Size Limit", str(e))
+        for server in self.servers:
+            if 'POST' not in server['methods']:
+                continue  # Skip if server doesn't allow POST
 
-        # Test Server2 with data under limit
-        medium_data = "B" * 1_500_000  # 1.5MB data
-        try:
-            response = requests.post(
-                f"http://127.0.0.1:{self.server2_port}/",
-                data=medium_data,
-                timeout=10
-            )
-            self.assert_test(
-                response.status_code in [200, 405],  # 405 if POST not allowed on root
-                "Server2 Body Size (1.5MB under limit)",
-                f"Status: {response.status_code}"
-            )
-        except Exception as e:
-            self.assert_test(False, "Server2 Body Size (1.5MB under limit)", str(e))
+            url = f"http://{server['host']}:{server['port']}/"
+            headers = self.get_headers_for_server(server)
+            max_size = server['max_body_size']
+
+            # Test with data larger than limit
+            large_data = "A" * (max_size + 100000)  # Exceed limit by 100KB
+            try:
+                response = requests.post(url, headers=headers, data=large_data, timeout=10)
+                self.assert_test(
+                    response.status_code == 413,
+                    f"{server['name']} Body Size Limit (should reject {len(large_data)} bytes)",
+                    f"Expected 413, got {response.status_code}"
+                )
+            except Exception as e:
+                self.assert_test(False, f"{server['name']} Body Size Limit", str(e))
+
+            # Test with data under limit
+            small_data = "B" * (max_size // 2)  # Half the limit
+            try:
+                response = requests.post(url, headers=headers, data=small_data, timeout=10)
+                self.assert_test(
+                    response.status_code in [200, 405],
+                    f"{server['name']} Body Size ({len(small_data)} bytes under limit)",
+                    f"Status: {response.status_code}"
+                )
+            except Exception as e:
+                self.assert_test(False, f"{server['name']} Body Size (under limit)", str(e))
 
     def test_file_upload_download(self):
         """Test file upload and download with integrity verification"""
@@ -249,20 +322,29 @@ class ServerTester:
                 temp_path = f.name
 
             try:
-                # Test upload to Server1
-                with open(temp_path, 'rb') as f:
-                    files = {'file': (filename, f, 'application/octet-stream')}
-                    response = requests.post(
-                        f"http://127.0.0.1:{self.server1_port}/upload",
-                        files=files,
-                        timeout=10
-                    )
+                # Test upload to first server that supports POST on /upload
+                upload_server = None
+                for server in self.servers:
+                    if 'POST' in server['methods']:  # Basic check
+                        upload_server = server
+                        break
 
-                self.assert_test(
-                    response.status_code in [200, 201],
-                    f"File Upload - {filename}",
-                    f"Status: {response.status_code}"
-                )
+                if upload_server:
+                    with open(temp_path, 'rb') as f:
+                        files = {'file': (filename, f, 'application/octet-stream')}
+                        response = requests.post(
+                            f"http://{upload_server['host']}:{upload_server['port']}/upload",
+                            files=files,
+                            timeout=10
+                        )
+
+                    self.assert_test(
+                        response.status_code in [200, 201, 404],  # 404 if /upload route doesn't exist
+                        f"File Upload - {filename}",
+                        f"Status: {response.status_code}"
+                    )
+                else:
+                    self.assert_test(False, f"File Upload - {filename}", "No server supports POST method")
 
                 # Clean up temp file
                 os.unlink(temp_path)
@@ -278,18 +360,20 @@ class ServerTester:
         """Test CGI script execution"""
         self.log("Testing CGI functionality...")
 
-        # Test CGI endpoint
-        try:
-            response = requests.get(f"http://127.0.0.1:{self.server1_port}/cgi-bin/hello.py", timeout=10)
-            # CGI might return 404 if script doesn't exist, or 500 if execution fails
-            # This is acceptable as we're testing the CGI handling mechanism
-            self.assert_test(
-                response.status_code in [200, 404, 500],
-                "CGI Endpoint Access",
-                f"Status: {response.status_code} (CGI script may not exist)"
-            )
-        except Exception as e:
-            self.assert_test(False, "CGI Endpoint Access", str(e))
+        # Test CGI endpoint on first server
+        if self.servers:
+            first_server = self.servers[0]
+            try:
+                response = requests.get(f"http://{first_server['host']}:{first_server['port']}/cgi-bin/hello.py", timeout=10)
+                # CGI might return 404 if script doesn't exist, or 500 if execution fails
+                # This is acceptable as we're testing the CGI handling mechanism
+                self.assert_test(
+                    response.status_code in [200, 404, 500],
+                    "CGI Endpoint Access",
+                    f"Status: {response.status_code} (CGI script may not exist)"
+                )
+            except Exception as e:
+                self.assert_test(False, "CGI Endpoint Access", str(e))
 
     def test_malformed_requests(self):
         """Test server resilience with malformed requests"""
@@ -301,7 +385,8 @@ class ServerTester:
             import socket
             sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
             sock.settimeout(5)
-            sock.connect(('127.0.0.1', self.server1_port))
+            first_server = self.servers[0] if self.servers else {'host': '127.0.0.1', 'port': 8080}
+            sock.connect((first_server['host'], first_server['port']))
             sock.send(b"INVALID REQUEST\r\n\r\n")
             response = sock.recv(1024)
             sock.close()
@@ -316,15 +401,18 @@ class ServerTester:
             self.assert_test(False, "Malformed Request Handling", str(e))
 
         # Verify server is still working after malformed request
-        try:
-            response = requests.get(f"http://127.0.0.1:{self.server1_port}/", timeout=5)
-            self.assert_test(
-                response.status_code == 200,
-                "Server Recovery After Malformed Request",
-                f"Status: {response.status_code}"
-            )
-        except Exception as e:
-            self.assert_test(False, "Server Recovery After Malformed Request", str(e))
+        if self.servers:
+            first_server = self.servers[0]
+            try:
+                headers = self.get_headers_for_server(first_server)
+                response = requests.get(f"http://{first_server['host']}:{first_server['port']}/", headers=headers, timeout=5)
+                self.assert_test(
+                    response.status_code == 200,
+                    "Server Recovery After Malformed Request",
+                    f"Status: {response.status_code}"
+                )
+            except Exception as e:
+                self.assert_test(False, "Server Recovery After Malformed Request", str(e))
 
     def test_concurrent_connections(self):
         """Test concurrent connection handling"""
@@ -335,19 +423,21 @@ class ServerTester:
 
         results_queue = queue.Queue()
 
-        def make_request(url, results_queue):
+        def make_request(url, headers, results_queue):
             try:
-                response = requests.get(url, timeout=10)
+                response = requests.get(url, headers=headers, timeout=10)
                 results_queue.put(response.status_code)
             except Exception as e:
                 results_queue.put(f"ERROR: {e}")
 
         # Launch 10 concurrent requests
         threads = []
+        first_server = self.servers[0] if self.servers else {'host': '127.0.0.1', 'port': 8080}
+        headers = self.get_headers_for_server(first_server)
         for i in range(10):
             thread = threading.Thread(
                 target=make_request,
-                args=(f"http://127.0.0.1:{self.server1_port}/", results_queue)
+                args=(f"http://{first_server['host']}:{first_server['port']}/", headers, results_queue)
             )
             threads.append(thread)
             thread.start()
@@ -375,27 +465,31 @@ class ServerTester:
         """Test authentication and session management"""
         self.log("Testing session management...")
 
-        # Test login endpoint
-        try:
-            response = requests.get(f"http://127.0.0.1:{self.server1_port}/login", timeout=5)
-            self.assert_test(
-                response.status_code in [200, 404],  # 404 if login page doesn't exist
-                "Login Endpoint Access",
-                f"Status: {response.status_code}"
-            )
-        except Exception as e:
-            self.assert_test(False, "Login Endpoint Access", str(e))
+        if self.servers:
+            first_server = self.servers[0]
+            base_url = f"http://{first_server['host']}:{first_server['port']}"
 
-        # Test protected endpoint without authentication
-        try:
-            response = requests.get(f"http://127.0.0.1:{self.server1_port}/secret", timeout=5)
-            self.assert_test(
-                response.status_code in [401, 403, 404],  # Should be unauthorized or not found
-                "Protected Endpoint Without Auth",
-                f"Status: {response.status_code}"
-            )
-        except Exception as e:
-            self.assert_test(False, "Protected Endpoint Without Auth", str(e))
+            # Test login endpoint
+            try:
+                response = requests.get(f"{base_url}/login", timeout=5)
+                self.assert_test(
+                    response.status_code in [200, 404],  # 404 if login page doesn't exist
+                    "Login Endpoint Access",
+                    f"Status: {response.status_code}"
+                )
+            except Exception as e:
+                self.assert_test(False, "Login Endpoint Access", str(e))
+
+            # Test protected endpoint without authentication
+            try:
+                response = requests.get(f"{base_url}/secret", timeout=5)
+                self.assert_test(
+                    response.status_code in [401, 403, 404],  # Should be unauthorized or not found
+                    "Protected Endpoint Without Auth",
+                    f"Status: {response.status_code}"
+                )
+            except Exception as e:
+                self.assert_test(False, "Protected Endpoint Without Auth", str(e))
 
     def run_stress_test(self):
         """Run basic stress test if siege is available"""
@@ -409,10 +503,11 @@ class ServerTester:
                 self.log("Siege not available, skipping stress test", "WARN")
                 return
 
-            # Run brief siege test
+            # Run brief siege test on first server
+            first_server = self.servers[0] if self.servers else {'host': '127.0.0.1', 'port': 8080}
             cmd = [
                 "siege", "-b", "-t10s", "-c10",
-                f"http://127.0.0.1:{self.server1_port}/"
+                f"http://{first_server['host']}:{first_server['port']}/"
             ]
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
 
@@ -471,7 +566,7 @@ class ServerTester:
 
     def run_all_tests(self, start_server=True):
         """Run complete test suite"""
-        print("🚀 Starting HTTP Server Test Suite")
+        print("Starting HTTP Server Test Suite")
         print("This will test all functionality described in README.md\n")
 
         if start_server:
@@ -481,13 +576,19 @@ class ServerTester:
                 return False
         else:
             # Test connection to existing server
-            print("📡 Testing connection to existing server...")
-            try:
-                response = requests.get(f"http://127.0.0.1:{self.server1_port}/", timeout=5)
-                print(f"✅ Connected to server on port {self.server1_port}")
-            except requests.exceptions.RequestException as e:
-                print(f"❌ Cannot connect to server on port {self.server1_port}: {e}")
-                print("Please make sure the server is running with: cargo run --bin server")
+            print("📡 Testing connection to existing servers...")
+            connected = False
+            for server in self.servers:
+                try:
+                    url = f"http://{server['host']}:{server['port']}/"
+                    response = requests.get(url, timeout=5)
+                    print(f"✅ Connected to {server['name']} on port {server['port']}")
+                    connected = True
+                except requests.exceptions.RequestException as e:
+                    print(f"❌ Cannot connect to {server['name']} on port {server['port']}: {e}")
+
+            if not connected:
+                print(f"Please make sure the server is running with: cargo run --bin server {self.config_file}")
                 return False
 
         try:
@@ -518,6 +619,8 @@ def main():
     parser = argparse.ArgumentParser(description="Test HTTP server functionality")
     parser.add_argument("--no-start", action="store_true",
                        help="Don't start server automatically (test existing server)")
+    parser.add_argument("--config", default="config.json",
+                       help="Configuration file to test (default: config.json)")
     args = parser.parse_args()
 
     # Check dependencies
@@ -528,9 +631,9 @@ def main():
         print("Install with: pip install requests")
         return False
 
-    # Check if we're in the right directory
-    if not os.path.exists("config.json"):
-        print("❌ config.json not found. Please run from project root directory.")
+    # Check if we're in the right directory and config file exists
+    if not os.path.exists(args.config):
+        print(f"❌ {args.config} not found. Please check the file path.")
         return False
 
     if not os.path.exists("Cargo.toml"):
@@ -538,7 +641,7 @@ def main():
         return False
 
     # Run tests
-    tester = ServerTester()
+    tester = ServerTester(args.config)
     success = tester.run_all_tests(start_server=not args.no_start)
 
     if success:

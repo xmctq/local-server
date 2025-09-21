@@ -36,7 +36,7 @@ cargo run --bin server custom_config.json
 - **Windows:** IOCP
 - **macOS:** kqueue
 
-**Implementation:** `src/server/event_manager.rs:22`
+**Implementation:** `src/server/event_manager.rs:39`
 ```rust
 let poll = Poll::new()?;
 poll.poll(&mut self.events, timeout)?; // Single poll call
@@ -44,7 +44,7 @@ poll.poll(&mut self.events, timeout)?; // Single poll call
 
 #### **Q: Is the server using only one select (or equivalent)? to read the client requests and write answers **
 **A:** **YES** - Only one `poll.poll()` call in the main event loop:
-- **Location:** `src/server/server.rs:73`
+- **Location:** `src/server/server.rs:124`
 - **Code:** `let events = self.event_manager.wait_for_events(1000)?;`
 
 #### **Q: Why is it important to use only one select and how was it achieved?**
@@ -56,18 +56,18 @@ poll.poll(&mut self.events, timeout)?; // Single poll call
 
 #### **Q: Is there only one read or write per client per select?**
 **A:** **YES** - Each client gets exactly one operation per event loop iteration:
-- **Read:** `handle_client_data()` (`src/server/server.rs:155`) does one read attempt
+- **Read:** `handle_client_data()` (`src/server/server.rs:207`) does one read attempt
 - **Write:** Response written immediately after processing
 - **State Update:** Connection state updated once per cycle
 
 #### **Q: Are I/O function return values checked properly?**
 **A:** **YES** - Comprehensive error handling:
 - **Connection errors:** `src/server/connection.rs` checks all read/write operations
-- **WouldBlock handling:** `src/server/server.rs:144` handles non-blocking I/O correctly
-- **Parse errors:** `src/server/server.rs:205` handles malformed requests
+- **WouldBlock handling:** `src/server/server.rs:196` handles non-blocking I/O correctly
+- **Parse errors:** `src/server/server.rs:298` handles malformed requests
 
 #### **Q: If an error occurs on a socket, is the client removed?**
-**A:** **YES** - `handle_connection_close()` (`src/server/server.rs:271`) removes clients on:
+**A:** **YES** - `handle_connection_close()` (`src/server/server.rs:332`) removes clients on:
 - Read/write errors
 - Parse failures
 - Timeout expiration
@@ -75,8 +75,8 @@ poll.poll(&mut self.events, timeout)?; // Single poll call
 
 #### **Q: Is all I/O done through select?**
 **A:** **YES** - All socket operations go through mio poll:
-- **Listeners:** Registered in `setup_event_polling()` (`src/server/server.rs:56`)
-- **Client connections:** Registered in `handle_new_connection()` (`src/server/server.rs:137`)
+- **Listeners:** Registered in `setup_event_polling()` (`src/server/server.rs:107`)
+- **Client connections:** Registered in `handle_new_connection()` (`src/server/server.rs:189`)
 - **No direct I/O:** All reads/writes are event-driven
 
 ### **Configuration File Testing**
@@ -606,13 +606,15 @@ curl -i http://127.0.0.1:8084/  # Server2 backup port
 ```bash
 # Test port 8082 conflict resolution
 # Both Server1 and Server2 are configured for port 8082
-# Server should detect conflict and auto-assign next available port
+# VirtualHostManager should detect conflict and report it properly
 
 # Start server and check logs for:
 cargo run --bin server
 # Expected output:
-# "Port 8082 was in use, using 8083 instead"
-# "Port 8082 was in use, using 8084 instead"
+# 🔗 Port Assignments:
+# ====================
+#   Server1 → ports 8080, 8081, 8082
+#   Server2 → ports 8083, 8084 | FAILED: 8082 (already taken by previous virtual host)
 ```
 
 **Configuration Validation Test:**
@@ -735,8 +737,22 @@ sudo apt-get install siege
 **A:** Test server availability under siege load:
 
 ```bash
-# Start dual-server configuration
+# Start dual-server configuration (new VirtualHostManager)
 cargo run --bin server &
+
+# Expected startup output with new format:
+# 🚀 Starting virtual host manager...
+# 📊 Virtual Host Configuration:
+# ==============================
+# Total virtual hosts configured: 2
+#
+# 🔗 Port Assignments:
+# ====================
+#   Server1 → ports 8080, 8081, 8082
+#   Server2 → ports 8083, 8084 | FAILED: 8082 (already taken by previous virtual host)
+#
+# ✅ 5 listeners active
+# ✅ Virtual host manager ready! Listening for connections...
 
 # Create minimal test pages (empty/simple for performance testing)
 echo "" > www/server1/empty.html
@@ -987,7 +1003,7 @@ src/
 ├── config/         # Configuration file parsing
 ├── error/          # Error handling and pages
 ├── http/           # HTTP protocol implementation
-├── server/         # Core server and networking
+├── server/         # Core server and networking (VirtualHostManager)
 └── main.rs         # Application entry point
 ```
 

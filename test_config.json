@@ -17,14 +17,14 @@
         {
           "path": "/",
           "methods": ["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"],
-          "root": "www",
+          "root": "www/test-server",
           "index": "index.html",
           "directory_listing": false
         },
         {
           "path": "/files",
           "methods": ["GET"],
-          "root": "www",
+          "root": "www/test-server",
           "directory_listing": true
         },
         {
