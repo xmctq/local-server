@@ -330,7 +330,10 @@ curl -i -X DELETE http://127.0.0.1:8080/upload # ❌ Should return 405 Method No
 
 # Test Server1 files route (GET, DELETE allowed)
 curl -i -X GET http://127.0.0.1:8080/files     # ✅ Should return 200 OK (with directory listing)
-curl -i -X DELETE http://127.0.0.1:8080/files  # ✅ Should return 200 OK
+
+# Create a test file to delete
+echo "test file for deletion" > www/server1/test_delete.txt
+curl -i -X DELETE http://127.0.0.1:8080/files/test_delete.txt  # ✅ Should return 200 OK
 curl -i -X POST http://127.0.0.1:8080/files    # ❌ Should return 405 Method Not Allowed
 ```
 
@@ -359,7 +362,10 @@ curl -i -X DELETE http://127.0.0.1:8083/upload # ❌ Should return 405 Method No
 
 # Test Server2 files route (GET, DELETE allowed - same as Server1)
 curl -i -X GET http://127.0.0.1:8083/files   # ✅ Should return 200 OK (with directory listing)
-curl -i -X DELETE http://127.0.0.1:8083/files # ✅ Should return 200 OK
+
+# Create a test file to delete
+echo "test file for deletion" > www/server2/test_delete.txt
+curl -i -X DELETE http://127.0.0.1:8083/files/test_delete.txt # ✅ Should return 200 OK
 curl -i -X POST http://127.0.0.1:8083/files  # ❌ Should return 405 Method Not Allowed
 ```
 
@@ -406,17 +412,18 @@ curl -i -X POST -F "file=@largefile.txt" http://127.0.0.1:8083/upload  # Server2
 #### **DELETE Requests - Permission Testing**
 
 ```bash
-# Server1 allows DELETE on root
+# Server1 restricts DELETE on root
 curl -i -X DELETE http://127.0.0.1:8080/
-# Expected: 200 OK (DELETE allowed)
+# Expected: 405 Method Not Allowed (DELETE not in methods list)
 
 # Server2 restricts DELETE on root
 curl -i -X DELETE http://127.0.0.1:8083/
 # Expected: 405 Method Not Allowed with custom Server2 error page
 
-# Server2 allows DELETE on /files route
-curl -i -X DELETE http://127.0.0.1:8083/files
-# Expected: 200 OK (DELETE allowed on this specific route)
+# Server2 allows DELETE on /files route (create file first)
+echo "test file for deletion" > www/server2/test_delete.txt
+curl -i -X DELETE http://127.0.0.1:8083/files/test_delete.txt
+# Expected: 200 OK with "File deleted" message
 ```
 
 #### **Wrong Request Handling**
@@ -433,7 +440,7 @@ echo -e "INVALID REQUEST\r\n\r\n" | nc 127.0.0.1 8083  # Server2
 
 # Test invalid HTTP method
 echo -e "BADMETHOD / HTTP/1.1\r\nHost: localhost\r\n\r\n" | nc 127.0.0.1 8080
-# Expected: 400 Bad Request, server continues operating
+# Expected: 405 Method Not Allowed (unknown method, but valid HTTP syntax)
 
 # Test malformed headers
 echo -e "GET / HTTP/1.1\r\nBadHeader\r\n\r\n" | nc 127.0.0.1 8080

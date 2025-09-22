@@ -197,10 +197,25 @@ impl StreamingConnection {
             // Parse headers
             let mut headers = Headers::new();
             for line in &lines[1..] {
+                // Skip empty lines (allowed in HTTP)
+                if line.trim().is_empty() {
+                    continue;
+                }
+
+                // Check for proper header format (must contain ':')
                 if let Some(colon_pos) = line.find(':') {
                     let key = line[..colon_pos].trim().to_string();
                     let value = line[colon_pos + 1..].trim().to_string();
+
+                    // Validate header name (must not be empty and contain valid characters)
+                    if key.is_empty() || !key.chars().all(|c| c.is_ascii() && !c.is_control() && c != ':') {
+                        return Err("Malformed header name".to_string());
+                    }
+
                     headers.insert(key, value);
+                } else {
+                    // Line without ':' is malformed header
+                    return Err("Malformed header line".to_string());
                 }
             }
 
