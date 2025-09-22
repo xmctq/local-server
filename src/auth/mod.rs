@@ -203,8 +203,10 @@ impl AuthManager {
 </body>
 </html>"#, username).trim().to_string();
 
-        let mut response = HttpResponse::ok(body.as_bytes(), "text/html");
-        
+        let mut response = HttpResponse::error(401, "Unauthorized");
+        response.body = body.as_bytes().to_vec();
+        response.headers.insert("Content-Type".to_string(), "text/html".to_string());
+
         // Clear the auth_token cookie by setting it to expire immediately
         response.headers.insert(
             "Set-Cookie".to_string(),

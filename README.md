@@ -554,24 +554,27 @@ rm downloaded_image_server1.jpg downloaded_image_server2.jpg
 # 1. Get login form (Server1 - has auth links in homepage)
 curl -i http://127.0.0.1:8080/login
 
-# 2. Login with credentials
-curl -i -X POST -d "username=admin&password=password123" \
-  -H "Content-Type: application/x-www-form-urlencoded" \
-  http://127.0.0.1:8080/login
+# 2. Login and extract cookie automatically
+COOKIE=$(curl -i -X POST -d "username=admin&password=password123" \
+  http://127.0.0.1:8080/login | \
+  grep -i "set-cookie:" | \
+  sed 's/.*set-cookie: *\([^;]*\).*/\1/')
 
-# 3. Extract auth_token from Set-Cookie header, then access protected route
-curl -i -H "Cookie: auth_token=YOUR_TOKEN_HERE" \
-  http://127.0.0.1:8080/secret
+# 3. Verify cookie was extracted
+echo "Extracted cookie: $COOKIE"
 
-# 4. Test session expiration (30 seconds)
+# 4. Access protected routes using extracted cookie
+curl -i -H "Cookie: $COOKIE" http://127.0.0.1:8080/secret
+curl -i -H "Cookie: $COOKIE" http://127.0.0.1:8080/protected/dashboard
+curl -i -H "Cookie: $COOKIE" http://127.0.0.1:8080/protected/admin
+
+# 5. Test session expiration (30 seconds)
 sleep 35
-curl -i -H "Cookie: auth_token=YOUR_TOKEN_HERE" \
-  http://127.0.0.1:8080/secret
-# Should return session expired page
+curl -i -H "Cookie: $COOKIE" http://127.0.0.1:8080/secret
+# Expected: 401 Unauthorized with session expired page and cleared cookie
 
-# 5. Test authentication on Server2 (should work identically)
-curl -i -H "Cookie: auth_token=YOUR_TOKEN_HERE" \
-  http://127.0.0.1:8083/secret
+# 6. Test authentication on Server2 (should work identically)
+curl -i -H "Cookie: $COOKIE" http://127.0.0.1:8083/secret
 ```
 
 ### **Browser Interaction Testing - Dual Server Validation**
