@@ -516,17 +516,33 @@ diff xlarge_test.txt downloaded_large.txt
 # Expected: No differences found
 ```
 
-**Method Restriction Tests:**
+**Binary File Upload Test (Image Validation):**
 
 ```bash
-# Test method restrictions
-curl -i -X DELETE http://127.0.0.1:8080/upload  # Server1: Not allowed
-curl -i -X DELETE http://127.0.0.1:8083/upload  # Server2: Not allowed
-# Expected: 405 Method Not Allowed with server-specific error pages
+# Test image file upload and download integrity
+# Upload the test image to both servers
+curl -X POST -F "file=@Testing_Image.jpg" http://127.0.0.1:8080/upload
+curl -X POST -F "file=@Testing_Image.jpg" http://127.0.0.1:8083/upload
 
-# Test Server2's additional PUT support
-curl -i -X PUT -F "file=@small_test.txt" http://127.0.0.1:8083/upload  # Should work
-curl -i -X PUT -F "file=@small_test.txt" http://127.0.0.1:8080/upload  # Should fail (Server1 doesn't allow PUT on upload)
+# Download the uploaded images
+curl -o downloaded_image_server1.jpg http://127.0.0.1:8080/upload/Testing_Image.jpg
+curl -o downloaded_image_server2.jpg http://127.0.0.1:8083/upload/Testing_Image.jpg
+
+# Verify file sizes match exactly (no extra bytes)
+ls -l Testing_Image.jpg downloaded_image_server1.jpg downloaded_image_server2.jpg
+# Expected: All three files should have identical byte counts
+
+# Verify checksums match exactly (no corruption)
+md5sum Testing_Image.jpg downloaded_image_server1.jpg downloaded_image_server2.jpg
+# Expected: All three checksums should be identical
+
+# Binary comparison (should be silent if identical)
+diff Testing_Image.jpg downloaded_image_server1.jpg
+diff Testing_Image.jpg downloaded_image_server2.jpg
+# Expected: No output (files are identical)
+
+# Cleanup downloaded test images
+rm downloaded_image_server1.jpg downloaded_image_server2.jpg
 ```
 
 #### **Sessions and Cookies System**
