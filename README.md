@@ -13,7 +13,7 @@ cargo run --bin server custom_config.json
 
 # Dual servers will start on:
 # Server1 (Production): http://127.0.0.1:8080, 8081, 8082
-# Server2 (Development): http://127.0.0.1:8083, 8084 (8082 shared port for both)
+# Server2 (Development): http://127.0.0.1:8083, 8084, 8082 (shared port for both)
 ```
 
 ## Audit Questions & Answers
@@ -314,7 +314,7 @@ curl -i -X PUT http://127.0.0.1:8080/        # ✅ Allowed
 curl -i -X HEAD http://127.0.0.1:8080/       # ✅ Allowed
 curl -i -X DELETE http://127.0.0.1:8080/     # ❌ Should return 405 Method Not Allowed
 
-# Test Server1 upload route (POST only)
+# Test Server1 upload route (POST, GET)
 # Create test file for upload
 echo "test content" > test.txt
 
@@ -344,7 +344,7 @@ curl -i -X HEAD http://127.0.0.1:8083/       # ✅ Allowed
 curl -i -X PUT http://127.0.0.1:8083/        # ❌ Should return 405 Method Not Allowed
 curl -i -X DELETE http://127.0.0.1:8083/     # ❌ Should return 405 Method Not Allowed
 
-# Test Server2 upload route (POST, PUT allowed)
+# Test Server2 upload route (POST, PUT, GET)
 # Test 1: Actual file upload (use same test.txt from Server1 tests)
 curl -i -X POST -F "file=@test.txt" http://127.0.0.1:8083/upload # ✅ Should return 200 OK with upload success
 
@@ -393,6 +393,10 @@ curl -i -X POST -d "test=data" http://127.0.0.1:8080/
 # Server2 POST test
 curl -i -X POST -d "test=data" http://127.0.0.1:8083/
 # Expected: 200 OK (allows POST)
+
+# Create test files first
+echo "Small test content" > smallfile.txt
+head -c 800000 /dev/zero | tr '\0' 'A' > largefile.txt
 
 # Upload tests with different body limits
 curl -i -X POST -F "file=@smallfile.txt" http://127.0.0.1:8080/upload  # Server1: 1MB limit
@@ -464,13 +468,13 @@ head -c 1500000 /dev/zero | tr '\0' 'B' > xlarge_test.txt  # 1.5MB text (under S
 **Upload Tests:**
 
 ```bash
-# Test Server1 upload (1MB limit, POST only)
+# Test Server1 upload (1MB limit, POST, GET)
 curl -i -X POST -F "file=@small_test.txt" http://127.0.0.1:8080/upload
 curl -i -X POST -F "file=@binary_test.bin" http://127.0.0.1:8080/upload
 curl -i -X POST -F "file=@large_test.txt" http://127.0.0.1:8080/upload
 # Expected: All should succeed (under 1MB limit)
 
-# Test Server2 upload (2MB limit, POST/PUT allowed)
+# Test Server2 upload (2MB limit, POST/PUT/GET)
 curl -i -X POST -F "file=@xlarge_test.txt" http://127.0.0.1:8083/upload
 curl -i -X PUT -F "file=@xlarge_test.txt" http://127.0.0.1:8083/upload
 # Expected: Both should work (under 2MB limit)
@@ -488,9 +492,9 @@ curl -i -X POST -F "file=@oversized.txt" http://127.0.0.1:8083/upload
 
 ```bash
 # Download and verify integrity for different file types
-curl -o downloaded_small.txt http://127.0.0.1:8080/uploads/small_test.txt
-curl -o downloaded_binary.bin http://127.0.0.1:8080/uploads/binary_test.bin
-curl -o downloaded_large.txt http://127.0.0.1:8083/uploads/xlarge_test.txt
+curl -o downloaded_small.txt http://127.0.0.1:8080/upload/small_test.txt
+curl -o downloaded_binary.bin http://127.0.0.1:8080/upload/binary_test.bin
+curl -o downloaded_large.txt http://127.0.0.1:8083/upload/xlarge_test.txt
 
 # Compare checksums to verify no corruption
 md5sum small_test.txt downloaded_small.txt

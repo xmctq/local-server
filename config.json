@@ -19,7 +19,7 @@
         },
         {
           "path": "/upload",
-          "methods": ["POST"],
+          "methods": ["POST", "GET"],
           "root": "www/server1/uploads"
         },
         {
@@ -56,7 +56,7 @@
         },
         {
           "path": "/upload",
-          "methods": ["POST", "PUT"],
+          "methods": ["POST", "PUT", "GET"],
           "root": "www/server2/uploads"
         },
         {

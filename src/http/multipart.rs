@@ -106,7 +106,12 @@ impl MultipartParser {
             .ok_or("Invalid multipart part: no header/body separation")?;
 
         let headers_bytes = &part[..header_end];
-        let body_bytes = &part[header_end + 4..]; // Skip the \r\n\r\n
+        let mut body_bytes = &part[header_end + 4..]; // Skip the \r\n\r\n
+
+        // Strip trailing \r\n from body_bytes (multipart parts end with \r\n before boundary)
+        if body_bytes.len() >= 2 && body_bytes[body_bytes.len() - 2..] == [b'\r', b'\n'] {
+            body_bytes = &body_bytes[..body_bytes.len() - 2];
+        }
 
         // Parse headers
         let headers_str = String::from_utf8_lossy(headers_bytes);
