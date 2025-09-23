@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::io;
+use chrono::{DateTime, Utc};
 
 /// Handles static file serving and directory listing
 /// ✓ INTEGRATION POINT - This is called from routing.rs route_request() method
@@ -194,6 +195,10 @@ impl FileServer {
         }
     }
 
+    pub fn generate_directory_listing_public(dir_path: &std::path::Path, request_path: &str) -> io::Result<String> {
+        Self::generate_directory_listing(dir_path, request_path)
+    }
+
     /// Generate HTML directory listing
     fn generate_directory_listing(dir_path: &Path, request_path: &str) -> io::Result<String> {
         let entries = fs::read_dir(dir_path)?;
@@ -273,10 +278,8 @@ impl FileServer {
             let metadata = entry.metadata()?;
             let modified = metadata.modified()
                 .map(|time| {
-                    let duration = time.duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
-                    let timestamp = duration.as_secs();
-                    let datetime = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(timestamp);
-                    format!("{:?}", datetime).split('.').next().unwrap_or("").to_string()
+                    let datetime: DateTime<Utc> = time.into();
+                    datetime.format("%Y-%m-%d %H:%M").to_string()
                 })
                 .unwrap_or_else(|_| "-".to_string());
 

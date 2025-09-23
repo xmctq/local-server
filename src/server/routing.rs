@@ -246,6 +246,50 @@ pub fn route_request(
                 Method::GET | Method::HEAD => {
                     // Compute file path
                     let mut file_path = &request_path[route.path.len()..];
+                    
+                    // Special case: for /files route, force directory listing for any path
+                    if route.path == "/files" {
+                        let allow_directory_listing = route.directory_listing.unwrap_or(false);
+                        if allow_directory_listing {
+                            // Use the remaining path after /files as the directory to list
+                            let dir_path = if file_path.is_empty() || file_path == "/" {
+                                "." // Root directory
+                            } else {
+                                file_path.trim_start_matches('/')
+                            };
+                            
+                            let full_dir_path = std::path::Path::new(root).join(dir_path);
+                            if full_dir_path.exists() && full_dir_path.is_dir() {
+                                // Make sure the request path includes /files prefix for proper links
+                                let request_dir_path = if file_path.is_empty() || file_path == "/" {
+                                    "/files"
+                                } else {
+                                    &format!("/files{}", file_path)
+                                };
+                                
+                                match FileServer::generate_directory_listing_public(&full_dir_path, request_dir_path) {
+                                    Ok(listing_html) => {
+                                        let response = if request.method == Method::HEAD {
+                                            HttpResponse::head("text/html", listing_html.len())
+                                        } else {
+                                            HttpResponse::ok(listing_html.as_bytes(), "text/html")
+                                        };
+                                        return Ok(response);
+                                    }
+                                    Err(err) => {
+                                        let code = match err.kind() {
+                                            io::ErrorKind::NotFound => 404,
+                                            io::ErrorKind::PermissionDenied => 403,
+                                            _ => 500,
+                                        };
+                                        let message = err.to_string();
+                                        return Ok(HttpResponse::error_with_pages(code, &message, error_pages));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    
                     if file_path.is_empty() || file_path == "/" {
                         file_path = route.index.as_deref().unwrap_or("index.html");
                     }

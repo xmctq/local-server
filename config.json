@@ -62,7 +62,7 @@
         {
           "path": "/files",
           "methods": ["GET", "DELETE"],
-          "root": "www/server2",
+          "root": ".",
           "directory_listing": true
         }
       ]
