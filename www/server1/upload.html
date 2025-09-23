@@ -1,0 +1,523 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>File Upload - Production Server</title>
+    <style>
+        :root {
+            --primary-color: #2c3e50;
+            --secondary-color: #666;
+            --success-color: #777;
+            --warning-color: #888;
+            --danger-color: #999;
+            --light-bg: #f0f0f0;
+            --border-color: #ccc;
+            --text-muted: #666;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            background: #f5f5f5;
+            min-height: 100vh;
+            color: #333;
+        }
+
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+
+        .header {
+            background: white;
+            border: 1px solid #ccc;
+            padding: 30px;
+            margin-bottom: 30px;
+            text-align: center;
+        }
+
+        .header h1 {
+            color: var(--primary-color);
+            margin-bottom: 10px;
+            font-size: 2.2rem;
+        }
+
+        .nav-buttons {
+            margin-bottom: 20px;
+            display: flex;
+            gap: 15px;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+
+        .btn {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            font-weight: 500;
+            transition: all 0.3s ease;
+            font-size: 0.95rem;
+        }
+
+        .btn-secondary {
+            background: #666;
+            color: white;
+        }
+
+        .btn-secondary:hover {
+            background: #555;
+        }
+
+        .upload-section {
+            background: white;
+            border: 1px solid #ccc;
+            padding: 30px;
+            margin-bottom: 30px;
+        }
+
+        .upload-area {
+            border: 2px dashed #ccc;
+            padding: 60px 20px;
+            text-align: center;
+            background: #f0f0f0;
+            cursor: pointer;
+        }
+
+        .upload-area.dragover {
+            border-color: #666;
+            background: #e0e0e0;
+        }
+
+        .upload-icon {
+            font-size: 3rem;
+            color: #666;
+            margin-bottom: 20px;
+        }
+
+        .upload-text {
+            font-size: 1.2rem;
+            color: var(--primary-color);
+            margin-bottom: 10px;
+            font-weight: 600;
+        }
+
+        .upload-subtitle {
+            color: var(--text-muted);
+            margin-bottom: 20px;
+        }
+
+        .file-input {
+            display: none;
+        }
+
+        .file-select-btn {
+            background: #666;
+            color: white;
+            padding: 12px 30px;
+            border: none;
+            cursor: pointer;
+            font-size: 1rem;
+            font-weight: 500;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .file-select-btn:hover {
+            background: #555;
+        }
+
+        .file-list {
+            margin-top: 30px;
+        }
+
+        .file-item {
+            background: white;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 15px;
+            margin-bottom: 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            transition: all 0.3s ease;
+        }
+
+        .file-info {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .file-icon {
+            font-size: 1.5rem;
+        }
+
+        .file-details h4 {
+            margin: 0;
+            color: var(--primary-color);
+        }
+
+        .file-details p {
+            margin: 2px 0 0 0;
+            color: var(--text-muted);
+            font-size: 0.9rem;
+        }
+
+        .file-actions {
+            display: flex;
+            gap: 8px;
+        }
+
+        .btn-small {
+            padding: 6px 12px;
+            font-size: 0.85rem;
+        }
+
+        .btn-danger {
+            background: var(--danger-color);
+            color: white;
+        }
+
+        .btn-danger:hover {
+            background: #c0392b;
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 6px;
+            background: var(--border-color);
+            border-radius: 3px;
+            overflow: hidden;
+            margin-top: 8px;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background: var(--success-color);
+            width: 0%;
+            transition: width 0.3s ease;
+        }
+
+        .upload-limits {
+            background: #fff3cd;
+            border: 1px solid #ffeaa7;
+            border-radius: 8px;
+            padding: 15px;
+            margin-top: 20px;
+        }
+
+        .upload-limits h4 {
+            color: var(--warning-color);
+            margin-bottom: 8px;
+        }
+
+        .upload-limits ul {
+            margin: 0;
+            padding-left: 20px;
+            color: #856404;
+        }
+
+        .results-section {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            padding: 30px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+            display: none;
+        }
+
+        .success-message {
+            background: #d4edda;
+            border: 1px solid #c3e6cb;
+            color: #155724;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 15px;
+        }
+
+        .error-message {
+            background: #f8d7da;
+            border: 1px solid #f5c6cb;
+            color: #721c24;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 15px;
+        }
+
+        @media (max-width: 768px) {
+            .container {
+                padding: 15px;
+            }
+
+            .upload-area {
+                padding: 40px 15px;
+            }
+
+            .nav-buttons {
+                flex-direction: column;
+                align-items: center;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="nav-buttons">
+                <a href="/" class="btn btn-secondary">🏠 Dashboard</a>
+                <a href="/files" class="btn btn-secondary">📂 File Browser</a>
+            </div>
+            <h1>File Upload Center</h1>
+            <p style="color: var(--text-muted);">
+                Upload files to the production server (1MB limit)
+            </p>
+        </div>
+
+        <div class="upload-section">
+                            <form id="uploadForm" action="/upload/" method="post" enctype="multipart/form-data">
+                <div class="upload-area" id="uploadArea">
+                    <div class="upload-icon">📁</div>
+                    <div class="upload-text">Drop files here or click to select</div>
+                    <div class="upload-subtitle">Supports all file types up to 1MB</div>
+                    <input type="file" id="fileInput" name="file" class="file-input" multiple>
+                    <button type="button" class="file-select-btn" onclick="document.getElementById('fileInput').click()">
+                        📎 Choose Files
+                    </button>
+                </div>
+            </form>
+
+            <div class="upload-limits">
+                <h4>Upload Limits</h4>
+                <ul>
+                    <li>Maximum file size: 1MB per file</li>
+                    <li>Allowed methods: POST</li>
+                    <li>All file types supported</li>
+                    <li>Files uploaded to: /upload directory</li>
+                </ul>
+            </div>
+
+            <div class="file-list" id="fileList" style="display: none;">
+                <h3>Selected Files</h3>
+                <div id="fileItems"></div>
+                <div style="text-align: center; margin-top: 20px;">
+                    <button type="button" id="uploadBtn" class="btn btn-secondary" onclick="uploadFiles()">
+                        Upload All Files
+                    </button>
+                    <button type="button" id="clearBtn" class="btn btn-danger" onclick="clearFiles()" style="margin-left: 10px;">
+                        Clear All
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div class="results-section" id="resultsSection">
+            <h3>Upload Results</h3>
+            <div id="uploadResults"></div>
+        </div>
+    </div>
+
+    <script>
+        const uploadArea = document.getElementById('uploadArea');
+        const fileInput = document.getElementById('fileInput');
+        const fileList = document.getElementById('fileList');
+        const fileItems = document.getElementById('fileItems');
+        const resultsSection = document.getElementById('resultsSection');
+        const uploadResults = document.getElementById('uploadResults');
+        
+        let selectedFiles = [];
+        const maxSize = 1024 * 1024; // 1MB
+
+        // Drag and drop functionality
+        uploadArea.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            uploadArea.classList.add('dragover');
+        });
+
+        uploadArea.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            uploadArea.classList.remove('dragover');
+        });
+
+        uploadArea.addEventListener('drop', (e) => {
+            e.preventDefault();
+            uploadArea.classList.remove('dragover');
+            const files = Array.from(e.dataTransfer.files);
+            addFiles(files);
+        });
+
+        // File selection
+        fileInput.addEventListener('change', (e) => {
+            const files = Array.from(e.target.files);
+            addFiles(files);
+        });
+
+        function addFiles(files) {
+            files.forEach(file => {
+                if (!selectedFiles.find(f => f.name === file.name)) {
+                    selectedFiles.push(file);
+                }
+            });
+            updateFileList();
+        }
+
+        function updateFileList() {
+            if (selectedFiles.length === 0) {
+                fileList.style.display = 'none';
+                return;
+            }
+
+            fileList.style.display = 'block';
+            fileItems.innerHTML = '';
+
+            selectedFiles.forEach((file, index) => {
+                const sizeText = file.size > maxSize ? 
+                    `${(file.size / 1024 / 1024).toFixed(2)} MB (Too large!)` : 
+                    `${(file.size / 1024).toFixed(1)} KB`;
+                
+                const fileItem = document.createElement('div');
+                fileItem.className = 'file-item';
+                fileItem.innerHTML = `
+                    <div class="file-info">
+                        <div class="file-icon">${getFileIcon(file.name)}</div>
+                        <div class="file-details">
+                            <h4>${file.name}</h4>
+                            <p>Size: ${sizeText} | Type: ${file.type || 'Unknown'}</p>
+                            <div class="progress-bar" id="progress-${index}" style="display: none;">
+                                <div class="progress-fill" id="progress-fill-${index}"></div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="file-actions">
+                        <button class="btn btn-danger btn-small" onclick="removeFile(${index})">
+                            Remove
+                        </button>
+                    </div>
+                `;
+                fileItems.appendChild(fileItem);
+            });
+        }
+
+        function getFileIcon(filename) {
+            const ext = filename.split('.').pop().toLowerCase();
+            const iconMap = {
+                'pdf': '📄', 'doc': '📄', 'docx': '📄', 'txt': '📝',
+                'jpg': '🖼️', 'jpeg': '🖼️', 'png': '🖼️', 'gif': '🖼️',
+                'mp4': '🎥', 'avi': '🎥', 'mov': '🎥',
+                'mp3': '🎵', 'wav': '🎵', 'flac': '🎵',
+                'zip': '📦', 'rar': '📦', '7z': '📦',
+                'js': '⚙️', 'html': '🌐', 'css': '🎨', 'py': '🐍'
+            };
+            return iconMap[ext] || '📄';
+        }
+
+        function removeFile(index) {
+            selectedFiles.splice(index, 1);
+            updateFileList();
+        }
+
+        function clearFiles() {
+            selectedFiles = [];
+            updateFileList();
+            fileInput.value = '';
+        }
+
+        async function uploadFiles() {
+            if (selectedFiles.length === 0) {
+                alert('Please select files to upload');
+                return;
+            }
+
+            const uploadBtn = document.getElementById('uploadBtn');
+            uploadBtn.disabled = true;
+            uploadBtn.innerHTML = '⏳ Uploading...';
+
+            resultsSection.style.display = 'block';
+            uploadResults.innerHTML = '';
+
+            for (let i = 0; i < selectedFiles.length; i++) {
+                const file = selectedFiles[i];
+                
+                if (file.size > maxSize) {
+                    addResult(`❌ ${file.name}: File too large (${(file.size/1024/1024).toFixed(2)}MB > 1MB)`, 'error');
+                    continue;
+                }
+
+                const progressBar = document.getElementById(`progress-${i}`);
+                const progressFill = document.getElementById(`progress-fill-${i}`);
+                
+                if (progressBar && progressFill) {
+                    progressBar.style.display = 'block';
+                    progressFill.style.width = '0%';
+                }
+
+                try {
+                    const formData = new FormData();
+                    formData.append('file', file);
+
+                    const xhr = new XMLHttpRequest();
+                    
+                    xhr.upload.addEventListener('progress', (e) => {
+                        if (e.lengthComputable && progressFill) {
+                            const percentComplete = (e.loaded / e.total) * 100;
+                            progressFill.style.width = percentComplete + '%';
+                        }
+                    });
+
+                    await new Promise((resolve, reject) => {
+                        xhr.onload = () => {
+                            if (progressFill) progressFill.style.width = '100%';
+                            
+                            if (xhr.status >= 200 && xhr.status < 300) {
+                                addResult(`✅ ${file.name}: Upload successful (${(file.size/1024).toFixed(1)} KB)`, 'success');
+                                resolve();
+                            } else {
+                                addResult(`❌ ${file.name}: Upload failed (${xhr.status}: ${xhr.statusText})`, 'error');
+                                reject();
+                            }
+                        };
+
+                        xhr.onerror = () => {
+                            addResult(`❌ ${file.name}: Network error`, 'error');
+                            reject();
+                        };
+
+                        xhr.open('POST', '/upload');
+                        xhr.send(formData);
+                    });
+
+                } catch (error) {
+                    addResult(`❌ ${file.name}: ${error.message}`, 'error');
+                }
+            }
+
+            uploadBtn.disabled = false;
+            uploadBtn.innerHTML = 'Upload All Files';
+            
+            // Clear files after upload
+            setTimeout(() => {
+                clearFiles();
+            }, 2000);
+        }
+
+        function addResult(message, type) {
+            const resultDiv = document.createElement('div');
+            resultDiv.className = type === 'success' ? 'success-message' : 'error-message';
+            resultDiv.textContent = message;
+            uploadResults.appendChild(resultDiv);
+        }
+    </script>
+</body>
+</html>

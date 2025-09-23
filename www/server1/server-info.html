@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Server Information - Production Server</title>
+    <style>
+        :root {
+            --primary-color: #2c3e50;
+            --secondary-color: #3498db;
+            --success-color: #27ae60;
+            --warning-color: #f39c12;
+            --danger-color: #e74c3c;
+            --light-bg: #f8f9fa;
+            --border-color: #dee2e6;
+            --text-muted: #6c757d;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            color: #333;
+        }
+
+        .container {
+            max-width: 1000px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+
+        .header {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            padding: 30px;
+            margin-bottom: 30px;
+            text-align: center;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+        }
+
+        .nav-buttons {
+            margin-bottom: 20px;
+            display: flex;
+            gap: 15px;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+
+        .btn {
+            padding: 12px 24px;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            font-weight: 500;
+            transition: all 0.3s ease;
+            font-size: 0.95rem;
+        }
+
+        .btn-secondary {
+            background: var(--secondary-color);
+            color: white;
+        }
+
+        .btn-secondary:hover {
+            background: #2980b9;
+            transform: translateY(-2px);
+        }
+
+        .info-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 25px;
+            margin-bottom: 30px;
+        }
+
+        .info-card {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            padding: 25px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+        }
+
+        .info-card h3 {
+            color: var(--primary-color);
+            margin-bottom: 15px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .info-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        .info-table th,
+        .info-table td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .info-table th {
+            background: var(--light-bg);
+            color: var(--primary-color);
+            font-weight: 600;
+        }
+
+        .status-online {
+            color: var(--success-color);
+            font-weight: bold;
+        }
+
+        .status-offline {
+            color: var(--danger-color);
+            font-weight: bold;
+        }
+
+        .feature-list {
+            list-style: none;
+            padding: 0;
+        }
+
+        .feature-list li {
+            padding: 8px 0;
+            border-bottom: 1px solid #eee;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .feature-list li:last-child {
+            border-bottom: none;
+        }
+
+        .config-section {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(10px);
+            border-radius: 15px;
+            padding: 25px;
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+            margin-bottom: 30px;
+        }
+
+        .config-code {
+            background: #f8f9fa;
+            border: 1px solid var(--border-color);
+            border-radius: 8px;
+            padding: 20px;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9rem;
+            overflow-x: auto;
+            white-space: pre;
+        }
+
+        @media (max-width: 768px) {
+            .container {
+                padding: 15px;
+            }
+
+            .info-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .nav-buttons {
+                flex-direction: column;
+                align-items: center;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="nav-buttons">
+                <a href="/" class="btn btn-secondary">🏠 Dashboard</a>
+                <a href="upload.html" class="btn btn-secondary">📤 Upload</a>
+                <a href="/files" class="btn btn-secondary">📂 Files</a>
+            </div>
+            <h1>📊 Server Information</h1>
+            <p style="color: var(--text-muted);">
+                Production server configuration and status
+            </p>
+        </div>
+
+        <div class="info-grid">
+            <div class="info-card">
+                <h3>🚀 Server Status</h3>
+                <table class="info-table">
+                    <tr>
+                        <th>Property</th>
+                        <th>Value</th>
+                    </tr>
+                    <tr>
+                        <td>Server Name</td>
+                        <td><strong>server1</strong></td>
+                    </tr>
+                    <tr>
+                        <td>Status</td>
+                        <td><span class="status-online">🟢 Online</span></td>
+                    </tr>
+                    <tr>
+                        <td>HTTP Version</td>
+                        <td>HTTP/1.1</td>
+                    </tr>
+                    <tr>
+                        <td>Architecture</td>
+                        <td>Event-Driven (mio)</td>
+                    </tr>
+                    <tr>
+                        <td>Language</td>
+                        <td>Rust</td>
+                    </tr>
+                </table>
+            </div>
+
+            <div class="info-card">
+                <h3>🔌 Network Configuration</h3>
+                <table class="info-table">
+                    <tr>
+                        <th>Property</th>
+                        <th>Value</th>
+                    </tr>
+                    <tr>
+                        <td>Host</td>
+                        <td>127.0.0.1</td>
+                    </tr>
+                    <tr>
+                        <td>Primary Port</td>
+                        <td>8080</td>
+                    </tr>
+                    <tr>
+                        <td>Secondary Ports</td>
+                        <td>8081, 8082</td>
+                    </tr>
+                    <tr>
+                        <td>Virtual Hosting</td>
+                        <td>✅ Enabled</td>
+                    </tr>
+                    <tr>
+                        <td>Keep-Alive</td>
+                        <td>✅ Supported</td>
+                    </tr>
+                </table>
+            </div>
+
+            <div class="info-card">
+                <h3>⚙️ Server Features</h3>
+                <ul class="feature-list">
+                    <li>✅ <strong>Full HTTP Methods:</strong> GET, POST, PUT, DELETE, HEAD, OPTIONS</li>
+                    <li>✅ <strong>File Upload:</strong> Multipart form-data support</li>
+                    <li>✅ <strong>Authentication:</strong> Session-based auth system</li>
+                    <li>✅ <strong>CGI Support:</strong> Python script execution</li>
+                    <li>✅ <strong>Static Files:</strong> Efficient file serving</li>
+                    <li>✅ <strong>Error Pages:</strong> Custom error handling</li>
+                    <li>✅ <strong>Request Limits:</strong> 1MB body size limit</li>
+                    <li>✅ <strong>Connection Pooling:</strong> Up to 5000 concurrent</li>
+                </ul>
+            </div>
+
+            <div class="info-card">
+                <h3>📁 Routes Configuration</h3>
+                <table class="info-table">
+                    <tr>
+                        <th>Path</th>
+                        <th>Methods</th>
+                        <th>Purpose</th>
+                    </tr>
+                    <tr>
+                        <td><code>/</code></td>
+                        <td>GET, POST, PUT, DELETE, HEAD, OPTIONS</td>
+                        <td>Main website root</td>
+                    </tr>
+                    <tr>
+                        <td><code>/upload</code></td>
+                        <td>POST</td>
+                        <td>File upload handling</td>
+                    </tr>
+                    <tr>
+                        <td><code>/cgi-bin</code></td>
+                        <td>GET, POST</td>
+                        <td>CGI script execution</td>
+                    </tr>
+                    <tr>
+                        <td><code>/login</code></td>
+                        <td>GET, POST</td>
+                        <td>Authentication system</td>
+                    </tr>
+                </table>
+            </div>
+        </div>
+
+        <div class="config-section">
+            <h3 style="color: var(--primary-color); margin-bottom: 15px;">⚙️ Current Configuration</h3>
+            <div class="config-code">{
+  "host": "127.0.0.1",
+  "ports": [8080, 8081, 8082],
+  "server_name": "server1",
+  "client_max_body_size": 1048576,
+  "error_pages": {
+    "404": "www/server1/errors/404.html",
+    "405": "www/server1/errors/405.html"
+  },
+  "routes": [
+    {
+      "path": "/",
+      "methods": ["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"],
+      "root": "www/server1"
+    },
+    {
+      "path": "/upload",
+      "methods": ["POST"],
+      "root": "www/server1/uploads"
+    },
+    {
+      "path": "/cgi-bin",
+      "methods": ["GET", "POST"],
+      "root": "cgi-bin",
+      "cgi_extension": "py",
+      "cgi_path": "python"
+    }
+  ]
+}</div>
+        </div>
+
+        <div class="config-section">
+            <h3 style="color: var(--primary-color); margin-bottom: 15px;">🔧 Quick Tests</h3>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px;">
+                <a href="/cgi-bin/hello.py" class="btn btn-secondary">🐍 Test CGI</a>
+                <a href="/secret" class="btn btn-secondary">🔒 Test Auth</a>
+                <a href="upload.html" class="btn btn-secondary">📤 Test Upload</a>
+                <a href="/files" class="btn btn-secondary">📂 Test Files</a>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

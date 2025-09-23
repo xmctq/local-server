@@ -1,0 +1,476 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>File Upload - Production Server</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            background: #f5f5f5;
+            margin: 0;
+            padding: 20px;
+            color: #333;
+        }
+
+        .container {
+            max-width: 800px;
+            margin: 0 auto;
+            background: white;
+            border: 1px solid #ccc;
+            padding: 30px;
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 30px;
+            padding: 20px 0;
+            border-bottom: 1px solid #ccc;
+        }
+
+        .header h1 {
+            color: #333;
+            margin-bottom: 10px;
+            font-size: 2rem;
+        }
+
+        .nav-buttons {
+            margin-bottom: 20px;
+            text-align: center;
+        }
+
+        .btn {
+            padding: 10px 20px;
+            margin: 5px;
+            background: #666;
+            color: white;
+            text-decoration: none;
+            border: none;
+            cursor: pointer;
+            font-size: 14px;
+        }
+
+        .btn:hover {
+            background: #555;
+        }
+
+        .upload-section {
+            background: #f9f9f9;
+            border: 1px solid #ddd;
+            padding: 30px;
+            margin-bottom: 20px;
+        }
+
+        .upload-area {
+            border: 2px dashed #ccc;
+            border-radius: 5px;
+            padding: 40px;
+            text-align: center;
+            background: #fafafa;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        .upload-area:hover {
+            border-color: #999;
+            background: #f0f0f0;
+        }
+
+        .upload-area.dragover {
+            border-color: #666;
+            background: #e8e8e8;
+        }
+
+        .upload-icon {
+            font-size: 3rem;
+            color: #999;
+            margin-bottom: 20px;
+        }
+
+        .upload-text {
+            color: #666;
+            font-size: 1.1rem;
+            margin-bottom: 15px;
+        }
+
+        .file-input {
+            display: none;
+        }
+
+        .file-list {
+            margin-top: 20px;
+            border: 1px solid #ddd;
+        }
+
+        .file-item {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 15px;
+            border-bottom: 1px solid #eee;
+            background: white;
+        }
+
+        .file-item:last-child {
+            border-bottom: none;
+        }
+
+        .file-info {
+            flex-grow: 1;
+        }
+
+        .file-name {
+            font-weight: bold;
+            color: #333;
+        }
+
+        .file-size {
+            color: #666;
+            font-size: 0.9rem;
+        }
+
+        .file-status {
+            padding: 5px 10px;
+            border-radius: 3px;
+            font-size: 0.8rem;
+            font-weight: bold;
+        }
+
+        .status-pending {
+            background: #f0f0f0;
+            color: #666;
+        }
+
+        .status-uploading {
+            background: #e8f4fd;
+            color: #0066cc;
+        }
+
+        .status-success {
+            background: #e8f5e8;
+            color: #006600;
+        }
+
+        .status-error {
+            background: #ffeaea;
+            color: #cc0000;
+        }
+
+        .upload-controls {
+            margin-top: 20px;
+            text-align: center;
+        }
+
+        .btn-upload {
+            background: #666;
+            padding: 12px 30px;
+            font-size: 16px;
+            margin-right: 10px;
+        }
+
+        .btn-clear {
+            background: #999;
+            padding: 12px 30px;
+            font-size: 16px;
+        }
+
+        .progress-bar {
+            width: 100%;
+            height: 20px;
+            background: #f0f0f0;
+            border: 1px solid #ccc;
+            margin: 10px 0;
+            overflow: hidden;
+        }
+
+        .progress-fill {
+            height: 100%;
+            background: #666;
+            width: 0%;
+            transition: width 0.3s ease;
+        }
+
+        .upload-info {
+            background: #f9f9f9;
+            border: 1px solid #ddd;
+            padding: 20px;
+            margin-top: 20px;
+        }
+
+        .info-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+            gap: 15px;
+            margin-top: 15px;
+        }
+
+        .info-item {
+            background: white;
+            padding: 15px;
+            border: 1px solid #ccc;
+            text-align: center;
+        }
+
+        .info-label {
+            font-weight: bold;
+            color: #333;
+        }
+
+        .info-value {
+            color: #666;
+            margin-top: 5px;
+        }
+
+        .restrictions {
+            background: #fff8dc;
+            border: 1px solid #ddd;
+            padding: 15px;
+            margin-top: 15px;
+        }
+
+        .restrictions h4 {
+            color: #333;
+            margin-bottom: 10px;
+        }
+
+        .restrictions ul {
+            margin-left: 20px;
+            color: #666;
+        }
+
+        .restrictions li {
+            margin-bottom: 5px;
+        }
+
+        @media (max-width: 768px) {
+            .container {
+                margin: 10px;
+                padding: 20px;
+            }
+
+            .header h1 {
+                font-size: 1.5rem;
+            }
+
+            .upload-area {
+                padding: 20px;
+            }
+
+            .info-grid {
+                grid-template-columns: 1fr;
+            }
+        }
+    </style>
+</head>
+
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="nav-buttons">
+                <a href="/" class="btn">Home</a>
+                <a href="/files" class="btn">Browse Files</a>
+                <a href="server-info.html" class="btn">Server Info</a>
+            </div>
+            <h1>File Upload</h1>
+            <p style="color: #666;">Upload files to the production server</p>
+        </div>
+
+        <div class="upload-section">
+            <h3 style="margin-bottom: 20px; color: #333;">Select Files to Upload</h3>
+
+            <div class="upload-area" id="uploadArea">
+                <div class="upload-icon">📁</div>
+                <div class="upload-text">Drag and drop files here</div>
+                <div style="color: #999; margin-top: 10px;">or</div>
+                <button type="button" class="btn" onclick="document.getElementById('fileInput').click()">
+                    Browse Files
+                </button>
+            </div>
+
+            <form id="uploadForm" action="/upload/" method="post" enctype="multipart/form-data">
+                <input type="file" id="fileInput" name="file" class="file-input" multiple accept="*/*">
+            </form>
+
+            <div id="fileList" class="file-list" style="display: none;"></div>
+
+            <div class="upload-controls">
+                <button type="button" class="btn btn-upload" id="uploadBtn" onclick="uploadFiles()">
+                    Upload Files
+                </button>
+                <button type="button" class="btn btn-clear" onclick="clearFiles()">
+                    Clear All
+                </button>
+            </div>
+
+            <div id="progressContainer" style="display: none;">
+                <h4 style="margin-top: 20px; color: #333;">Upload Progress</h4>
+                <div class="progress-bar">
+                    <div class="progress-fill" id="progressBar"></div>
+                </div>
+                <div id="progressText" style="text-align: center; margin-top: 5px; color: #666;">0%</div>
+            </div>
+        </div>
+
+        <div class="upload-info">
+            <h3 style="color: #333; margin-bottom: 15px;">Server Information</h3>
+            <div class="info-grid">
+                <div class="info-item">
+                    <div class="info-label">Server</div>
+                    <div class="info-value">Production (server1)</div>
+                </div>
+                <div class="info-item">
+                    <div class="info-label">Max File Size</div>
+                    <div class="info-value">1 MB</div>
+                </div>
+                <div class="info-item">
+                    <div class="info-label">Upload Method</div>
+                    <div class="info-value">POST multipart/form-data</div>
+                </div>
+                <div class="info-item">
+                    <div class="info-label">Destination</div>
+                    <div class="info-value">/upload/</div>
+                </div>
+            </div>
+
+            <div class="restrictions">
+                <h4>Upload Restrictions</h4>
+                <ul>
+                    <li>Maximum file size: 1 MB (1,048,576 bytes)</li>
+                    <li>All file types are allowed</li>
+                    <li>Multiple files can be uploaded simultaneously</li>
+                    <li>Files are stored in the server's upload directory</li>
+                    <li>Existing files with the same name will be overwritten</li>
+                </ul>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let selectedFiles = [];
+
+        // File input change handler
+        document.getElementById('fileInput').addEventListener('change', function (e) {
+            handleFiles(e.target.files);
+        });
+
+        // Drag and drop handlers
+        const uploadArea = document.getElementById('uploadArea');
+
+        uploadArea.addEventListener('dragover', function (e) {
+            e.preventDefault();
+            uploadArea.classList.add('dragover');
+        });
+
+        uploadArea.addEventListener('dragleave', function (e) {
+            e.preventDefault();
+            uploadArea.classList.remove('dragover');
+        });
+
+        uploadArea.addEventListener('drop', function (e) {
+            e.preventDefault();
+            uploadArea.classList.remove('dragover');
+            handleFiles(e.dataTransfer.files);
+        });
+
+        function handleFiles(files) {
+            selectedFiles = Array.from(files);
+            displayFiles();
+        }
+
+        function displayFiles() {
+            const fileList = document.getElementById('fileList');
+
+            if (selectedFiles.length === 0) {
+                fileList.style.display = 'none';
+                return;
+            }
+
+            fileList.style.display = 'block';
+            fileList.innerHTML = '';
+
+            selectedFiles.forEach((file, index) => {
+                const fileItem = document.createElement('div');
+                fileItem.className = 'file-item';
+
+                const sizeText = file.size < 1024 ? file.size + ' B' :
+                    file.size < 1024 * 1024 ? Math.round(file.size / 1024) + ' KB' :
+                        Math.round(file.size / (1024 * 1024) * 10) / 10 + ' MB';
+
+                fileItem.innerHTML = `
+                    <div class="file-info">
+                        <div class="file-name">${file.name}</div>
+                        <div class="file-size">${sizeText}</div>
+                    </div>
+                    <div class="file-status status-pending">Pending</div>
+                `;
+
+                fileList.appendChild(fileItem);
+            });
+        }
+
+        function clearFiles() {
+            selectedFiles = [];
+            document.getElementById('fileInput').value = '';
+            document.getElementById('fileList').style.display = 'none';
+            document.getElementById('progressContainer').style.display = 'none';
+        }
+
+        function uploadFiles() {
+            if (selectedFiles.length === 0) {
+                alert('Please select files to upload');
+                return;
+            }
+
+            const progressContainer = document.getElementById('progressContainer');
+            const progressBar = document.getElementById('progressBar');
+            const progressText = document.getElementById('progressText');
+
+            progressContainer.style.display = 'block';
+
+            let uploadedCount = 0;
+            const totalFiles = selectedFiles.length;
+
+            selectedFiles.forEach((file, index) => {
+                const formData = new FormData();
+                formData.append('file', file);
+
+                const fileItems = document.querySelectorAll('.file-item');
+                const statusElement = fileItems[index].querySelector('.file-status');
+                statusElement.textContent = 'Uploading...';
+                statusElement.className = 'file-status status-uploading';
+
+                fetch('/upload/', {
+                    method: 'POST',
+                    body: formData
+                })
+                    .then(response => {
+                        if (response.ok) {
+                            statusElement.textContent = 'Success';
+                            statusElement.className = 'file-status status-success';
+                        } else {
+                            throw new Error('Upload failed');
+                        }
+                    })
+                    .catch(error => {
+                        statusElement.textContent = 'Error';
+                        statusElement.className = 'file-status status-error';
+                    })
+                    .finally(() => {
+                        uploadedCount++;
+                        const progress = Math.round((uploadedCount / totalFiles) * 100);
+                        progressBar.style.width = progress + '%';
+                        progressText.textContent = progress + '%';
+
+                        if (uploadedCount === totalFiles) {
+                            setTimeout(() => {
+                                alert('Upload completed!');
+                            }, 500);
+                        }
+                    });
+            });
+        }
+    </script>
+</body>
+
+</html>

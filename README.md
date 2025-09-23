@@ -114,7 +114,7 @@ poll.poll(&mut self.events, timeout)?; // Single poll call
 
 #### **Dual-Server Setup (Current Configuration)**
 
-```json
+```jsonupload
 {
   "servers": [
     {
