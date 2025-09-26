@@ -7,13 +7,13 @@
     <style>
         :root {
             --primary-color: #2c3e50;
-            --secondary-color: #3498db;
-            --success-color: #27ae60;
-            --warning-color: #f39c12;
-            --danger-color: #e74c3c;
-            --light-bg: #f8f9fa;
-            --border-color: #dee2e6;
-            --text-muted: #6c757d;
+            --secondary-color: #666;
+            --success-color: #777;
+            --warning-color: #888;
+            --danger-color: #999;
+            --light-bg: #f0f0f0;
+            --border-color: #ccc;
+            --text-muted: #666;
         }
 
         * {
@@ -23,8 +23,8 @@
         }
 
         body {
-            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
-            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            font-family: Arial, sans-serif;
+            background: #f5f5f5;
             min-height: 100vh;
             color: #333;
         }
@@ -36,13 +36,12 @@
         }
 
         .header {
-            background: rgba(255, 255, 255, 0.95);
-            backdrop-filter: blur(10px);
-            border-radius: 15px;
+            background: white;
+            border: 1px solid var(--border-color);
             padding: 30px;
             margin-bottom: 30px;
             text-align: center;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
         }
 
         .nav-buttons {
@@ -55,8 +54,7 @@
 
         .btn {
             padding: 12px 24px;
-            border: none;
-            border-radius: 8px;
+            border: 1px solid var(--border-color);
             cursor: pointer;
             text-decoration: none;
             display: inline-flex;
@@ -65,6 +63,8 @@
             font-weight: 500;
             transition: all 0.3s ease;
             font-size: 0.95rem;
+            background: white;
+            color: var(--primary-color);
         }
 
         .btn-secondary {
@@ -73,8 +73,8 @@
         }
 
         .btn-secondary:hover {
-            background: #2980b9;
-            transform: translateY(-2px);
+            background: #555;
+            transform: translateY(-1px);
         }
 
         .info-grid {
@@ -85,11 +85,10 @@
         }
 
         .info-card {
-            background: rgba(255, 255, 255, 0.95);
-            backdrop-filter: blur(10px);
-            border-radius: 15px;
+            background: white;
+            border: 1px solid var(--border-color);
             padding: 25px;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
         }
 
         .info-card h3 {
@@ -146,26 +145,22 @@
         }
 
         .config-section {
-            background: rgba(255, 255, 255, 0.95);
-            backdrop-filter: blur(10px);
-            border-radius: 15px;
+            background: white;
+            border: 1px solid var(--border-color);
             padding: 25px;
-            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.1);
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
             margin-bottom: 30px;
         }
 
         .config-code {
             background: #f8f9fa;
             border: 1px solid var(--border-color);
-            border-radius: 8px;
             padding: 20px;
             font-family: 'Courier New', monospace;
             font-size: 0.9rem;
+            white-space: pre-wrap;
             overflow-x: auto;
-            white-space: pre;
-        }
-
-        @media (max-width: 768px) {
+        }        @media (max-width: 768px) {
             .container {
                 padding: 15px;
             }
@@ -185,11 +180,11 @@
     <div class="container">
         <div class="header">
             <div class="nav-buttons">
-                <a href="/" class="btn btn-secondary">🏠 Dashboard</a>
-                <a href="upload.html" class="btn btn-secondary">📤 Upload</a>
-                <a href="/files" class="btn btn-secondary">📂 Files</a>
+                <a href="/" class="btn btn-secondary">Dashboard</a>
+                <a href="upload.html" class="btn btn-secondary">Upload</a>
+                <a href="/files" class="btn btn-secondary">Files</a>
             </div>
-            <h1>📊 Server Information</h1>
+            <h1>Server Information</h1>
             <p style="color: var(--text-muted);">
                 Production server configuration and status
             </p>
@@ -197,7 +192,7 @@
 
         <div class="info-grid">
             <div class="info-card">
-                <h3>🚀 Server Status</h3>
+                <h3>Server Status</h3>
                 <table class="info-table">
                     <tr>
                         <th>Property</th>
@@ -209,7 +204,7 @@
                     </tr>
                     <tr>
                         <td>Status</td>
-                        <td><span class="status-online">🟢 Online</span></td>
+                        <td><span class="status-online">Online</span></td>
                     </tr>
                     <tr>
                         <td>HTTP Version</td>
@@ -227,7 +222,7 @@
             </div>
 
             <div class="info-card">
-                <h3>🔌 Network Configuration</h3>
+                <h3>Network Configuration</h3>
                 <table class="info-table">
                     <tr>
                         <th>Property</th>
@@ -247,31 +242,31 @@
                     </tr>
                     <tr>
                         <td>Virtual Hosting</td>
-                        <td>✅ Enabled</td>
+                        <td>Enabled</td>
                     </tr>
                     <tr>
                         <td>Keep-Alive</td>
-                        <td>✅ Supported</td>
+                        <td>Supported</td>
                     </tr>
                 </table>
             </div>
 
             <div class="info-card">
-                <h3>⚙️ Server Features</h3>
+                <h3>Server Features</h3>
                 <ul class="feature-list">
-                    <li>✅ <strong>Full HTTP Methods:</strong> GET, POST, PUT, DELETE, HEAD, OPTIONS</li>
-                    <li>✅ <strong>File Upload:</strong> Multipart form-data support</li>
-                    <li>✅ <strong>Authentication:</strong> Session-based auth system</li>
-                    <li>✅ <strong>CGI Support:</strong> Python script execution</li>
-                    <li>✅ <strong>Static Files:</strong> Efficient file serving</li>
-                    <li>✅ <strong>Error Pages:</strong> Custom error handling</li>
-                    <li>✅ <strong>Request Limits:</strong> 1MB body size limit</li>
-                    <li>✅ <strong>Connection Pooling:</strong> Up to 5000 concurrent</li>
+                    <li>• <strong>Full HTTP Methods:</strong> GET, POST, PUT, DELETE, HEAD, OPTIONS</li>
+                    <li>• <strong>File Upload:</strong> Multipart form-data support</li>
+                    <li>• <strong>Authentication:</strong> Session-based auth system</li>
+                    <li>• <strong>CGI Support:</strong> Python script execution</li>
+                    <li>• <strong>Static Files:</strong> Efficient file serving</li>
+                    <li>• <strong>Error Pages:</strong> Custom error handling</li>
+                    <li>• <strong>Request Limits:</strong> 1MB body size limit</li>
+                    <li>• <strong>Connection Pooling:</strong> Up to 5000 concurrent</li>
                 </ul>
             </div>
 
             <div class="info-card">
-                <h3>📁 Routes Configuration</h3>
+                <h3>Routes Configuration</h3>
                 <table class="info-table">
                     <tr>
                         <th>Path</th>
@@ -303,7 +298,7 @@
         </div>
 
         <div class="config-section">
-            <h3 style="color: var(--primary-color); margin-bottom: 15px;">⚙️ Current Configuration</h3>
+            <h3 style="color: var(--primary-color); margin-bottom: 15px;">Current Configuration</h3>
             <div class="config-code">{
   "host": "127.0.0.1",
   "ports": [8080, 8081, 8082],
