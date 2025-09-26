@@ -17,11 +17,6 @@ impl CgiHandler {
         }
     }
 
-    /// Run the CGI script and return the output
-    pub fn execute_cgi(&self, request: &CgiRequest) -> Result<Vec<u8>, io::Error> {
-        self.execute_cgi_with_interpreter(request, None)
-    }
-
     /// Run the CGI script with a specific configured interpreter
     pub fn execute_cgi_with_interpreter(&self, request: &CgiRequest, configured_interpreter: Option<&str>) -> Result<Vec<u8>, io::Error> {
         // 1. Determine the interpreter for the script - prioritize configured interpreter
@@ -74,20 +69,6 @@ impl CgiHandler {
 
 // Convenience function for creating and executing CGI in one call
 impl CgiHandler {
-    /// Create a CgiRequest and execute it in one call
-    pub fn execute_simple(
-        &self,
-        script_path: String,
-        method: &str,
-        query: &str,
-        content_type: &str,
-        body: Vec<u8>,
-        server_name: &str,
-        server_port: u16,
-        remote_addr: &str,
-    ) -> Result<Vec<u8>, io::Error> {
-        self.execute_simple_with_interpreter(script_path, method, query, content_type, body, server_name, server_port, remote_addr, None)
-    }
 
     /// Create a CgiRequest and execute it in one call with configured interpreter
     pub fn execute_simple_with_interpreter(

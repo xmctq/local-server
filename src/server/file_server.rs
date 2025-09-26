@@ -195,10 +195,6 @@ impl FileServer {
         }
     }
 
-    pub fn generate_directory_listing_public(dir_path: &std::path::Path, request_path: &str) -> io::Result<String> {
-        Self::generate_directory_listing(dir_path, request_path)
-    }
-
     /// Generate HTML directory listing
     fn generate_directory_listing(dir_path: &Path, request_path: &str) -> io::Result<String> {
         let entries = fs::read_dir(dir_path)?;
