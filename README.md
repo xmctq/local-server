@@ -749,139 +749,127 @@ curl -i -H "Content-Length: 100" \
 # Test all Server1 ports work
 curl -i http://127.0.0.1:8080/  # Primary port
 curl -i http://127.0.0.1:8081/  # Secondary port
-curl -i http://127.0.0.1:8082/  # Conflict port (may redirect to next available)
+curl -i http://127.0.0.1:8082/  # Shared port with hostname routing
 
 # Test all Server2 ports work
-curl -i http://127.0.0.1:8083/  # Server2 available port
-curl -i http://127.0.0.1:8084/  # Server2 backup port
+curl -i http://127.0.0.1:8083/  # Server2 primary port
+curl -i http://127.0.0.1:8084/  # Server2 secondary port
+curl -i http://127.0.0.1:8082/  # Shared port with hostname routing
 ```
 
 #### **Q: Configure the same port multiple times. The server should find the error**
 
-**A:** **Port Conflict Detection and Resolution:**
+**A:** **What we mean to check is how your server handles configuration errors or conflicts. If you configure the same port multiple times within your server's configuration file for the same or different servers, the expectation is that your server should catch this error and handle it appropriately. It's about ensuring that your server can identify the misconfigurations.**
 
 ```bash
-# Test port 8082 conflict resolution
-# Both Server1 and Server2 are configured for port 8082
-# VirtualHostManager should detect conflict and report it properly
-
-# Start server and check logs for:
-cargo run --bin server
-# Expected output:
-# 🔗 Port Assignments:
-# ====================
-#   Server1 → ports 8080, 8081, 8082
-#   Server2 → ports 8083, 8084 | FAILED: 8082 (already taken by previous virtual host)
-```
-
-**Configuration Validation Test:**
-
-```json
-{
-  "servers": [
-    {
-      "ports": [8080, 8080, 8080], // Duplicate ports in same server
-      "server_name": "test-duplicates"
-    }
-  ]
-}
-```
-
-```bash
-# Test duplicate port detection
-echo '{"servers":[{"host":"127.0.0.1","ports":[8080,8080],"server_name":"duplicate-test","routes":[]}]}' > duplicate_port_test.json
-cargo run --bin server duplicate_port_test.json
-# Expected: Warning about duplicate ports, auto-resolution
-```
-
-#### **Q: Configure multiple servers at the same time with different configurations but with common ports**
-
-**A:** **Cross-Server Port Conflict Handling:**
-
-**Current Setup Demonstrates This:**
-
-- Server1: Production config, ports [8080, 8081, 8082]
-- Server2: Development config, ports [8082, 8083, 8084]
-- **Common port 8082** causes controlled conflict resolution
-
-**Test Behavior:**
-
-```bash
-# Verify both servers run despite port conflicts
-cargo run --bin server
-
-# Check server status on all expected ports
-netstat -tuln | grep :808  # Should show active listeners
-
-# Test that conflicted ports auto-resolve
-# Server1 gets 8080, 8081, 8082
-# Server2 gets 8083, 8084 (8082 conflict resolved)
-
-curl -i http://127.0.0.1:8080/  # Server1 working
-curl -i http://127.0.0.1:8083/  # Server2 working (conflict resolved)
-```
-
-**Advanced Configuration Error Testing:**
-
-```bash
-# Test invalid configuration with conflicting server names
-echo '{"servers":[{"ports":[8080],"server_name":"server1"},{"ports":[8080],"server_name":"server1"}]}' > conflict_test.json
-cargo run --bin server conflict_test.json
-
-# Test malformed JSON
-echo '{"servers":malformed}' > bad_config.json
-cargo run --bin server bad_config.json
-# Expected: Graceful error handling and exit
-
-# Test missing required fields
-echo '{"servers":[{"host":"127.0.0.1"}]}' > incomplete_config.json
-cargo run --bin server incomplete_config.json
-# Expected: Configuration validation error
-```
-
-#### **Q: Why should the server work if one of the configurations isn't working?**
-
-**A:** **Fault Isolation and Resilient Configuration:**
-
-The server implements **per-server error isolation**:
-
-1. **Individual server failures don't affect others**
-2. **Port conflicts are resolved automatically**
-3. **Configuration errors are reported but don't crash entire system**
-4. **Each server operates independently**
-
-**Demonstration:**
-
-```bash
-# Create config with one bad server, one good server
-cat > mixed_config.json << EOF
+# Test duplicate port detection within same server
+cat > duplicate_port_config.json << EOF
 {
   "servers": [
     {
       "host": "127.0.0.1",
-      "ports": [8080],
+      "ports": [8080, 8080, 8080, 8081],
+      "server_name": "duplicate-test",
+      "routes": [{"path": "/", "methods": ["GET"], "root": "www"}]
+    }
+  ]
+}
+EOF
+
+cargo run --bin server duplicate_port_config.json
+# Expected: Server should detect duplicate ports and handle gracefully
+# Should either auto-resolve or show error message about configuration conflict
+
+# Test cross-server port conflicts
+cat > conflict_config.json << EOF
+{
+  "servers": [
+    {
+      "host": "127.0.0.1",
+      "ports": [8080, 8081],
+      "server_name": "server1",
+      "routes": [{"path": "/", "methods": ["GET"], "root": "www/server1"}]
+    },
+    {
+      "host": "127.0.0.1",
+      "ports": [8080, 8082],
+      "server_name": "server2",
+      "routes": [{"path": "/", "methods": ["GET"], "root": "www/server2"}]
+    }
+  ]
+}
+EOF
+
+cargo run --bin server conflict_config.json
+# Expected: Server should identify port 8080 conflict and handle appropriately
+# Should show warning/error about port already in use
+```
+
+#### **Q: Configure multiple servers at the same time with different configurations but with common ports. Ask why the server should work if one of the configurations isn't working**
+
+**A:** **This aims to validate your server's configuration handling. You'll configure multiple servers simultaneously, each with different configurations but with shared ports. If one of these configurations isn't valid or encounters an issue, your server should continue to function for the other configurations without being entirely disrupted. The purpose is to ensure that an error in one server's configuration doesn't bring down the entire server if other configurations are correctly set up.**
+
+**Current Setup Demonstrates This:**
+
+```bash
+# Our current config has shared port 8082 between servers
+# Server1: Production config, ports [8080, 8081, 8082]
+# Server2: Development config, ports [8082, 8083, 8084]
+
+# Test behavior with one server having invalid configuration and shared port
+cat > mixed_validity_config.json << EOF
+{
+  "servers": [
+    {
+      "host": "127.0.0.1",
+      "ports": [8080, 8081],
       "server_name": "good-server",
       "routes": [{"path": "/", "methods": ["GET"], "root": "www/server1"}]
     },
     {
       "host": "127.0.0.1",
-      "ports": [8081],
-      "server_name": "bad-server",
+      "ports": [8080, 80, 443, 22],
+      "server_name": "problematic-server",
       "routes": [{"path": "/", "methods": ["GET"], "root": "nonexistent-directory"}]
     }
   ]
 }
 EOF
 
-# Run server - good server should work despite bad server config
-cargo run --bin server mixed_config.json
+# Run server - good server should continue working despite problems with second server
+cargo run --bin server mixed_validity_config.json
 
-# Test that good server still works
-curl -i http://127.0.0.1:8080/  # Should work
-# Bad server may show warnings but shouldn't crash entire system
+# Expected output:
+# ⚠️  Port Conflict Detected: 127.0.0.1:8080 is configured for multiple servers: [good-server, problematic-server]
+#    This will be resolved using virtual hosting based on hostname.
+#    Ensure different server_name values are configured for proper routing.
+# Warning: Route '/' configured with root directory 'nonexistent-directory' that doesn't exist
+# ✅ Listening on 127.0.0.1:8080
+# ✅ Listening on 127.0.0.1:8081
+# ❌ Failed to bind 127.0.0.1:80 (permission denied)
+# ❌ Failed to bind 127.0.0.1:443 (permission denied)
+# ❌ Failed to bind 127.0.0.1:22 (already in use by external process)
+
+# Test that functional server still works despite port binding failures
+curl -i http://127.0.0.1:8080/  # Should work (shared port - virtual hosting)
+curl -i http://127.0.0.1:8081/  # Should work (good server exclusive)
+
+# Test virtual hosting on shared port
+curl -H "Host: good-server" http://127.0.0.1:8080/        # Should serve www/server1 (200 OK)
+curl -H "Host: problematic-server" http://127.0.0.1:8080/ # Should return 500 (directory doesn't exist)
+
+# Server should handle port conflicts and configuration errors gracefully
+# without crashing the entire application
 ```
 
-This design ensures **high availability** and **fault tolerance** in production environments.
+**Why the server should work if one configuration isn't working:**
+
+1. **Fault Isolation**: Each server configuration should be independent
+2. **Graceful Degradation**: System continues with valid configurations
+3. **Error Reporting**: Issues are logged but don't crash entire system
+4. **High Availability**: Production systems need to handle partial failures
+5. **Configuration Validation**: Server identifies and isolates bad configs
+
 
 ### **Siege & Stress Testing**
 
@@ -900,27 +888,13 @@ sudo apt-get install siege
 
 #### **Basic Availability Test (99.5% requirement) - Dual Server**
 
-**Q: Use siege with a GET method on an empty page, availability should be at least 99.5% with the command `siege -b [IP]:[PORT]`**
+**Q: Use siege with a GET method on an empty page, availability should be at least 99.5% with the command siege -b [IP]:[PORT]**
 
 **A:** Test server availability under siege load:
 
 ```bash
-# Start dual-server configuration (new VirtualHostManager)
-cargo run --bin server &
-
-# Expected startup output with new format:
-# 🚀 Starting virtual host manager...
-# 📊 Virtual Host Configuration:
-# ==============================
-# Total virtual hosts configured: 2
-#
-# 🔗 Port Assignments:
-# ====================
-#   Server1 → ports 8080, 8081, 8082
-#   Server2 → ports 8083, 8084 | FAILED: 8082 (already taken by previous virtual host)
-#
-# ✅ 5 listeners active
-# ✅ Virtual host manager ready! Listening for connections...
+# Start dual-server configuration 
+cargo run --bin server 
 
 # Create minimal test pages (empty/simple for performance testing)
 echo "" > www/server1/empty.html
@@ -945,23 +919,6 @@ siege -b -t30s http://127.0.0.1:8083/test.html  # Server2 with time limit
 # Elapsed time: [time] secs
 # Response time: [time] secs
 
-# Test concurrent dual-server load
-siege -b -t30s -f urls.txt
-
-# Create URL list for dual-server testing
-cat > urls.txt << EOF
-http://127.0.0.1:8080/
-http://127.0.0.1:8080/test.html
-http://127.0.0.1:8083/
-http://127.0.0.1:8083/test.html
-http://127.0.0.1:8083/files
-EOF
-
-# Run mixed workload test
-siege -b -c 50 -t60s -f urls.txt
-# Expected: Both servers maintain >= 99.50% availability under concurrent load
-```
-
 #### **Memory Leak Detection**
 
 **Q: Check if there is no memory leak (you could use some tools like top)**
@@ -985,44 +942,6 @@ siege -b -t300s http://127.0.0.1:8080/
 # Monitor: Memory usage should stabilize, not continuously grow
 ```
 
-**Method 2: Using valgrind (Linux)**
-
-```bash
-# Install valgrind
-sudo apt-get install valgrind
-
-# Build debug version
-cargo build --bin server
-
-# Run with memory checking
-valgrind --leak-check=full --show-leak-kinds=all \
-  ./target/debug/server
-
-# In another terminal, run brief test
-curl http://127.0.0.1:8080/
-killall server
-
-# Check valgrind output for leaks
-```
-
-**Method 3: Using ps for memory monitoring**
-
-```bash
-# Start server
-cargo run --bin server &
-SERVER_PID=$!
-
-# Monitor memory every 5 seconds during stress test
-while kill -0 $SERVER_PID 2>/dev/null; do
-  ps -o pid,rss,vsz,pmem,comm -p $SERVER_PID
-  sleep 5
-done &
-
-# Run stress test
-siege -b -t60s http://127.0.0.1:8080/
-
-# Memory should remain stable throughout the test
-```
 
 #### **Hanging Connection Detection**
 
@@ -1031,60 +950,37 @@ siege -b -t60s http://127.0.0.1:8080/
 **A:** Monitor connection cleanup and verify no connections remain stuck:
 
 ```bash
-# Method 1: Monitor active connections during siege test
-netstat -an | grep :808 | grep ESTABLISHED  # Count all server ports
-# Count should not continuously grow during/after tests
+# Install netstat if needed
+sudo apt install net-tools
 
-# Method 2: Using ss (modern alternative) - more detailed
-ss -tuln | grep :808  # Check listening sockets
-ss -tan | grep :808 | grep ESTAB  # Check established connections
+# Monitor active connections during and after stress test
+# This command breaks down as:
+# netstat -an = Show all network connections with addresses as numbers
+# grep :808 = Filter for connections on ports 8080, 8081, 8082, etc.
+# grep ESTABLISHED = Filter for active established connections only
+# wc -l = Count the number of lines (connections)
+netstat -an | grep :808 | grep ESTABLISHED | wc -l
 
-# Method 3: Monitor connection count over time
-watch 'netstat -an | grep :808 | wc -l'  # Should stabilize, not grow infinitely
+# Step 1: Check baseline (should be 0)
+netstat -an | grep :808 | grep ESTABLISHED | wc -l
+# Expected: 0
 
-# Method 3: Check server logs for timeout messages
-# Look for: "Closing timed-out connection: X"
+# Step 2: Run siege test
+siege -b -t10s http://127.0.0.1:8080/
+
+# Step 3: Check immediately after test (may show active connections)
+netstat -an | grep :808 | grep ESTABLISHED | wc -l
+# Expected: Some number (e.g., 50) - this is normal during cleanup
+
+# Step 4: Wait and check again (should return to baseline)
+sleep 30
+netstat -an | grep :808 | grep ESTABLISHED | wc -l
+# Expected: 0 (proves no hanging connections)
+
+# ✅ PASS: 0 → [high number] → 0 (proper cleanup)
+# ❌ FAIL: [high number] stays high (hanging connections)
 ```
 
-#### **Advanced Stress Tests**
-
-**Concurrent Connection Test**
-
-```bash
-# Test connection limits (5000 max)
-siege -c 1000 -t60s http://127.0.0.1:8080/
-```
-
-**Keep-Alive Test**
-
-```bash
-# Test connection reuse
-siege -c 100 -r 50 http://127.0.0.1:8080/
-```
-
-**Large File Test**
-
-```bash
-# Create large file
-dd if=/dev/zero of=www/large.txt bs=1M count=50
-
-# Test large file serving
-siege -c 50 -t30s http://127.0.0.1:8080/large.txt
-```
-
-**Mixed Workload Test**
-
-```bash
-# Create URL list
-cat > urls.txt << EOF
-http://127.0.0.1:8080/
-http://127.0.0.1:8080/test.html
-http://127.0.0.1:8080/cgi-bin/hello.py
-EOF
-
-# Run mixed test
-siege -c 100 -t60s -f urls.txt
-```
 
 ## 🔧 Development
 
@@ -1243,7 +1139,7 @@ src/
 - ✅ **Mixed Workload:** Multi-server, multi-route stress testing
 
 ### **Advanced Features**
-
+ye
 - ✅ **Fault Tolerance:** Multi-server architecture with independent operation
 - ✅ **Security Features:** Path traversal protection, input validation, resource limits
 - ✅ **Performance Optimization:** Event-driven architecture, connection reuse

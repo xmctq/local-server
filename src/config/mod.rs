@@ -34,13 +34,23 @@ pub struct RouteConfig {
 impl Config {
     pub fn from_file(path: &str) -> Result<Self, io::Error> {
         let content = fs::read_to_string(path)?;
-        let config: Config = serde_json::from_str(&content)
+        let mut config: Config = serde_json::from_str(&content)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
-        // Validate configuration
-        config.validate();
+        // Clean and validate configuration
+        config.clean_and_validate();
 
         Ok(config)
+    }
+
+    pub fn clean_and_validate(&mut self) {
+        // First, clean duplicate ports from each server
+        for (server_idx, server) in self.servers.iter_mut().enumerate() {
+            Self::clean_duplicate_ports_in_server(server, server_idx);
+        }
+
+        // Then validate the cleaned configuration
+        self.validate();
     }
 
     pub fn validate(&self) {
@@ -60,6 +70,118 @@ impl Config {
                             eprintln!("Warning: Error page for status {} configured with path '{}' that doesn't exist",
                                      code, page_path);
                         }
+                    }
+                }
+            }
+        }
+
+        // Check for port conflicts across different servers (legitimate virtual hosting)
+        self.validate_cross_server_port_conflicts();
+
+        // Check for duplicate server names on shared ports (invalid virtual hosting)
+        self.validate_duplicate_server_names();
+    }
+
+    fn clean_duplicate_ports_in_server(server: &mut ServerConfig, server_idx: usize) {
+        use std::collections::HashSet;
+        let original_ports = server.ports.clone();
+        let mut seen_ports = HashSet::new();
+        let mut cleaned_ports = Vec::new();
+        let mut duplicates = Vec::new();
+
+        for &port in &original_ports {
+            if seen_ports.insert(port) {
+                cleaned_ports.push(port);
+            } else {
+                duplicates.push(port);
+            }
+        }
+
+        if !duplicates.is_empty() {
+            let default_name = format!("Server {}", server_idx + 1);
+            let server_name = server.server_name.as_deref().unwrap_or(&default_name);
+            eprintln!("🚨 Configuration Error: Server '{}' has duplicate port(s): {:?}",
+                     server_name, duplicates);
+            eprintln!("   Duplicate ports detected and automatically removed.");
+            eprintln!("   Original ports: {:?} → Cleaned ports: {:?}", original_ports, cleaned_ports);
+
+            // Update the server's ports with the cleaned list
+            server.ports = cleaned_ports;
+        }
+    }
+
+    fn validate_cross_server_port_conflicts(&self) {
+        use std::collections::HashMap;
+        let mut port_to_servers: HashMap<(String, u16), Vec<usize>> = HashMap::new();
+
+        // Map each host:port combination to the servers that use it
+        for (server_idx, server) in self.servers.iter().enumerate() {
+            for &port in &server.ports {
+                let key = (server.host.clone(), port);
+                port_to_servers.entry(key).or_insert_with(Vec::new).push(server_idx);
+            }
+        }
+
+        // Report conflicts where multiple servers use the same host:port
+        for ((host, port), server_indices) in port_to_servers {
+            if server_indices.len() > 1 {
+                let server_names: Vec<String> = server_indices.iter()
+                    .map(|&idx| {
+                        self.servers[idx].server_name.as_deref()
+                            .unwrap_or(&format!("Server {}", idx + 1))
+                            .to_string()
+                    })
+                    .collect();
+
+                eprintln!("⚠️  Port Conflict Detected: {}:{} is configured for multiple servers: [{}]",
+                         host, port, server_names.join(", "));
+                eprintln!("   This will be resolved using virtual hosting based on hostname.");
+                eprintln!("   Ensure different server_name values are configured for proper routing.");
+            }
+        }
+    }
+
+    fn validate_duplicate_server_names(&self) {
+        use std::collections::HashMap;
+
+        // Group servers by their shared ports, then check for duplicate server names
+        let mut port_to_server_names: HashMap<(String, u16), Vec<(usize, String)>> = HashMap::new();
+
+        // Map each host:port to the server names that use it
+        for (server_idx, server) in self.servers.iter().enumerate() {
+            let server_name = server.server_name.as_deref()
+                .unwrap_or(&format!("Server {}", server_idx + 1))
+                .to_string();
+
+            for &port in &server.ports {
+                let key = (server.host.clone(), port);
+                port_to_server_names.entry(key)
+                    .or_insert_with(Vec::new)
+                    .push((server_idx, server_name.clone()));
+            }
+        }
+
+        // Check each port for duplicate server names
+        for ((host, port), server_entries) in port_to_server_names {
+            if server_entries.len() > 1 {
+                // Multiple servers on same port - check for duplicate names
+                let mut name_counts: HashMap<String, Vec<usize>> = HashMap::new();
+
+                for (server_idx, server_name) in server_entries {
+                    name_counts.entry(server_name)
+                        .or_insert_with(Vec::new)
+                        .push(server_idx);
+                }
+
+                for (server_name, server_indices) in name_counts {
+                    if server_indices.len() > 1 {
+                        eprintln!("🚨 Configuration Error: Multiple servers with same server_name '{}' on {}:{}",
+                                 server_name, host, port);
+                        eprintln!("   Servers affected: {:?}", server_indices.iter()
+                            .map(|&idx| format!("Server {}", idx + 1))
+                            .collect::<Vec<_>>());
+                        eprintln!("   Virtual hosting requires unique server_name values for proper routing.");
+                        eprintln!("   The first server with this name will handle all requests for '{}'", server_name);
                     }
                 }
             }
