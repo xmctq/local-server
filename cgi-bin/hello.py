@@ -3,6 +3,7 @@
 import os
 import sys
 import json
+import urllib.parse
 from datetime import datetime
 
 def main():
@@ -23,7 +24,8 @@ def main():
     </style>
 </head>
 <body>
-    <h1>= CGI Script Test - Success!</h1>
+    <h1>=
+ CGI Script Test - Success!</h1>
     <div class="section">
         <h2>Basic Information</h2>
         <p><strong>Timestamp:</strong> {}</p>
@@ -53,11 +55,47 @@ def main():
         content_length = int(os.environ.get('CONTENT_LENGTH', 0))
         if content_length > 0:
             post_data = sys.stdin.read(content_length)
+            content_type = os.environ.get('CONTENT_TYPE', '')
+
             print(f'''
     <div class="data">
         <h3>POST Data Received:</h3>
         <p><strong>Raw Data:</strong> {post_data}</p>
         <p><strong>Length:</strong> {len(post_data)} bytes</p>
+    </div>''')
+
+            # Parse form data if it's URL-encoded
+            if content_type == 'application/x-www-form-urlencoded':
+                try:
+                    parsed_data = urllib.parse.parse_qs(post_data)
+                    print('''
+    <div class="data">
+        <h3>Parsed Form Parameters:</h3>''')
+                    for key, values in parsed_data.items():
+                        # parse_qs returns lists, so take the first value
+                        value = values[0] if values else ''
+                        print(f'        <p><strong>{key}:</strong> {value}</p>')
+                    print('    </div>')
+                except Exception as e:
+                    print(f'''
+    <div class="data">
+        <h3>Form Parsing Error:</h3>
+        <p style="color: red;">{e}</p>
+    </div>''')
+            elif content_type.startswith('application/json'):
+                try:
+                    json_data = json.loads(post_data)
+                    print('''
+    <div class="data">
+        <h3>Parsed JSON Data:</h3>''')
+                    for key, value in json_data.items():
+                        print(f'        <p><strong>{key}:</strong> {value}</p>')
+                    print('    </div>')
+                except Exception as e:
+                    print(f'''
+    <div class="data">
+        <h3>JSON Parsing Error:</h3>
+        <p style="color: red;">{e}</p>
     </div>''')
 
     # Show important environment variables

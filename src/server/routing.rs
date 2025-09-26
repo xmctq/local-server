@@ -173,7 +173,7 @@ pub fn route_request(
         }
 
         // Handle CGI execution first if configured
-        if let (Some(cgi_extension), Some(_cgi_path)) = (&route.cgi_extension, &route.cgi_path) {
+        if let (Some(cgi_extension), Some(cgi_path)) = (&route.cgi_extension, &route.cgi_path) {
             // Check if the requested file has the CGI extension
             let mut file_path = &request_path[route.path.len()..]; // Extract the file path from the URI by removing the route prefix
             if file_path.is_empty() || file_path == "/" {
@@ -213,8 +213,8 @@ pub fn route_request(
                     let server_name = parts[0];
                     let server_port = parts.get(1).and_then(|p| p.parse().ok()).unwrap_or(80);
 
-                    // Execute the CGI script
-                    match cgi_handler.execute_simple(
+                    // Execute the CGI script with configured interpreter
+                    match cgi_handler.execute_simple_with_interpreter(
                         script_path.to_string_lossy().to_string(), // convert path to String for CGI execution
                         request.method.as_str(),
                         query_string,
@@ -223,6 +223,7 @@ pub fn route_request(
                         server_name,
                         server_port,
                         &client_addr.ip().to_string(), // Real client IP address (not hardcoded)
+                        Some(cgi_path.as_str()), // Pass the configured interpreter from route config
                     ) {
                         // Handle CGI output or errors
                         Ok(cgi_output) => {
@@ -248,6 +249,9 @@ pub fn route_request(
                     let mut file_path = &request_path[route.path.len()..];
                     
                     // Special case: for /files route, force directory listing for any path
+                    // COMMENTED OUT: This forces directory listing even when index files exist
+                    // Now follows nginx behavior: index files take precedence over directory listing
+                    /*
                     if route.path == "/files" {
                         let allow_directory_listing = route.directory_listing.unwrap_or(false);
                         if allow_directory_listing {
@@ -257,7 +261,7 @@ pub fn route_request(
                             } else {
                                 file_path.trim_start_matches('/')
                             };
-                            
+
                             let full_dir_path = std::path::Path::new(root).join(dir_path);
                             if full_dir_path.exists() && full_dir_path.is_dir() {
                                 // Make sure the request path includes /files prefix for proper links
@@ -266,7 +270,7 @@ pub fn route_request(
                                 } else {
                                     &format!("/files{}", file_path)
                                 };
-                                
+
                                 match FileServer::generate_directory_listing_public(&full_dir_path, request_dir_path) {
                                     Ok(listing_html) => {
                                         let response = if request.method == Method::HEAD {
@@ -289,6 +293,7 @@ pub fn route_request(
                             }
                         }
                     }
+                    */
                     
                     if file_path.is_empty() || file_path == "/" {
                         file_path = route.index.as_deref().unwrap_or("index.html");
