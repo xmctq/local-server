@@ -34,6 +34,16 @@
           "root": "cgi-bin",
           "cgi_extension": "py",
           "cgi_path": "python"
+        },
+        {
+          "path": "/old-page",
+          "methods": ["GET"],
+          "redirect": "/"
+        },
+        {
+          "path": "/admin",
+          "methods": ["GET"],
+          "redirect": "/secret"
         }
       ]
     },
@@ -62,7 +72,7 @@
         {
           "path": "/files",
           "methods": ["GET", "DELETE"],
-          "root": ".",
+          "root": "www/server2",
           "directory_listing": true
         }
       ]

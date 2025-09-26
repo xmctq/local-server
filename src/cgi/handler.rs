@@ -19,8 +19,13 @@ impl CgiHandler {
 
     /// Run the CGI script and return the output
     pub fn execute_cgi(&self, request: &CgiRequest) -> Result<Vec<u8>, io::Error> {
-        // 1. Determine the interpreter for the script - using file extension - py -> python
-        let interpreter = interpreter::get_interpreter(&request.script_path)?;
+        self.execute_cgi_with_interpreter(request, None)
+    }
+
+    /// Run the CGI script with a specific configured interpreter
+    pub fn execute_cgi_with_interpreter(&self, request: &CgiRequest, configured_interpreter: Option<&str>) -> Result<Vec<u8>, io::Error> {
+        // 1. Determine the interpreter for the script - prioritize configured interpreter
+        let interpreter = interpreter::get_interpreter(&request.script_path, configured_interpreter)?;
 
         // 2. Set up the command - If an interpreter is needed, build the command - python3 script.py
         let mut command = if let Some(interp) = interpreter {
@@ -81,6 +86,22 @@ impl CgiHandler {
         server_port: u16,
         remote_addr: &str,
     ) -> Result<Vec<u8>, io::Error> {
+        self.execute_simple_with_interpreter(script_path, method, query, content_type, body, server_name, server_port, remote_addr, None)
+    }
+
+    /// Create a CgiRequest and execute it in one call with configured interpreter
+    pub fn execute_simple_with_interpreter(
+        &self,
+        script_path: String,
+        method: &str,
+        query: &str,
+        content_type: &str,
+        body: Vec<u8>,
+        server_name: &str,
+        server_port: u16,
+        remote_addr: &str,
+        configured_interpreter: Option<&str>,
+    ) -> Result<Vec<u8>, io::Error> {
         let request = CgiRequest::new(
             script_path,
             method,
@@ -92,6 +113,6 @@ impl CgiHandler {
             remote_addr,
         );
 
-        self.execute_cgi(&request)
+        self.execute_cgi_with_interpreter(&request, configured_interpreter)
     }
 }

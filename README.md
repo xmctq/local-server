@@ -589,7 +589,7 @@ curl -i -H "Cookie: $COOKIE" http://127.0.0.1:8083/secret
 
 2. **Server2 (Development) Testing:**
 
-   - Navigate to `http://127.0.0.1:8083` (or 8084 if 8082 conflict occurred)
+   - Navigate to `http://127.0.0.1:8083` (or 8084)
    - Expected: Orange-themed page with directory listing features
    - Check Network tab for same protocol compliance
 
@@ -613,32 +613,24 @@ curl -s http://127.0.0.1:8083/nonexistent | grep "Server 2"  # Should find match
 #### **Directory Listing - Server Comparison**
 
 **Server1:** Directory listing disabled (production security)
-**Server2:** Directory listing enabled on root and /files routes (development convenience)
+**Server2:** Directory listing enabled on root and /files routes, follows nginx-like behavior (index file precedence)
 
 **Test Cases:**
 
 ```bash
-# Test 1: Server1 (directory listing disabled)
+# Test 1: Directory listing disabled (Server1)
 curl -i http://127.0.0.1:8080/
-# Expected: index.html content (no directory listing)
+# Expected: index.html content (directory listing disabled)
 
-# Test 2: Server2 root with directory listing enabled
-curl -i http://127.0.0.1:8083/
-# Expected: index.html content (index file takes precedence over listing)
+# Test 2: nginx-like behavior demonstration (Server2)
+# 2a: Index file precedence
+curl -i http://127.0.0.1:8083/files/
+# Expected: index.html content (index file takes precedence)
 
-# Test 3: Server2 /files route with directory listing
+# 2b: Directory listing fallback
+rm www/server2/index.html
 curl -i http://127.0.0.1:8083/files/
 # Expected: HTML directory listing with file/folder table
-
-# Test 4: Directory with index file (index.html precedence)
-echo "<h1>Test Index</h1>" > www/server2/test-dir/index.html
-curl -i http://127.0.0.1:8083/files/test-dir/
-# Expected: Shows index.html content, not directory listing
-
-# Test 5: Directory without index file and listing enabled
-rm -f www/server2/test-dir/index.html
-curl -i http://127.0.0.1:8083/files/test-dir/
-# Expected: HTML directory listing showing files and subdirectories
 ```
 
 **Directory Listing Features:**
@@ -654,29 +646,39 @@ curl -i http://127.0.0.1:8083/files/test-dir/
 
 **Q: Try a redirected URL, is it handled properly?**
 
-**A:** Test HTTP redirect functionality:
+**A:** Test HTTP redirect functionality with the configured routes:
 
 ```json
 {
-  "path": "/old-path",
-  "redirect": "/new-path"
+  "path": "/old-page",
+  "methods": ["GET"],
+  "redirect": "/"
+},
+{
+  "path": "/admin",
+  "methods": ["GET"],
+  "redirect": "/secret"
 }
 ```
 
 **Test Commands:**
 
 ```bash
-# Test redirect configuration (if implemented)
-curl -i http://127.0.0.1:8080/old-path
-# Expected: 301/302 redirect with Location header
+# Test redirect to homepage
+curl -i http://127.0.0.1:8080/old-page
+# Expected: HTTP/1.1 302 Found with Location: /
 
 # Test redirect following
-curl -i -L http://127.0.0.1:8080/old-path
-# Expected: Final response from /new-path
+curl -L http://127.0.0.1:8080/old-page
+# Expected: Final response shows Server 1 homepage
 
-# Test redirect loops protection
-curl -i http://127.0.0.1:8080/infinite-redirect
-# Expected: Proper error handling, no infinite loop
+# Test redirect to protected route
+curl -i http://127.0.0.1:8080/admin
+# Expected: HTTP/1.1 302 Found with Location: /secret
+
+# Browser test (automatic redirect)
+# Navigate to: http://127.0.0.1:8080/old-page
+# Result: Browser automatically redirects to homepage
 ```
 
 #### **CGI Testing (Chunked and Unchunked)**
@@ -688,8 +690,8 @@ curl -i http://127.0.0.1:8080/infinite-redirect
 **CGI Configuration:**
 
 - **Server1**: CGI enabled at `/cgi-bin` route
-- **CGI Extension**: `.py` files executed with Python
-- **Path**: `python`
+- **CGI Extension**: `.py` files executed with configured interpreter
+- **Configured Path**: `"cgi_path": "python3"` (uses configuration setting)
 
 **Test Commands:**
 
@@ -703,15 +705,34 @@ curl -i -X POST -d "name=test&value=123" \
   -H "Content-Type: application/x-www-form-urlencoded" \
   http://127.0.0.1:8080/cgi-bin/hello.py
 
-# Test CGI with chunked encoding
-curl -i -H "Transfer-Encoding: chunked" \
-  -d "5\r\nhello\r\n0\r\n\r\n" \
+# Test CGI with chunked encoding (proper HTTP/1.1 chunked transfer)
+# Server automatically decodes: "5\r\nhello\r\n0\r\n\r\n" → "hello" for CGI
+# Method 1: Using netcat to send real chunked data
+printf "POST /cgi-bin/hello.py HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n" | nc 127.0.0.1 8080
+# Expected: CGI receives "hello" (5 bytes), not the chunk format
+
+# Method 2: Using curl with proper chunked format (if available)
+echo -ne "5\r\nhello\r\n0\r\n\r\n" | curl -X POST -H "Transfer-Encoding: chunked" \
+  -H "Content-Type: text/plain" --data-binary @- \
   http://127.0.0.1:8080/cgi-bin/hello.py
 
-# Test CGI with Content-Length
+# Test CGI with Content-Length (normal case)
 curl -i -H "Content-Length: 10" \
   -d "test data!" \
   http://127.0.0.1:8080/cgi-bin/hello.py
+# Expected: CGI receives exactly "test data!" (10 bytes)
+
+# Test Content-Length validation - excess data (security test)
+curl -i -H "Content-Length: 5" \
+  -d "this is much longer than 5 bytes" \
+  http://127.0.0.1:8080/cgi-bin/hello.py
+# Expected: CGI receives only "this " (5 bytes), excess data truncated
+
+# Test Content-Length validation - insufficient data (integrity test)
+curl -i -H "Content-Length: 100" \
+  -d "short" \
+  http://127.0.0.1:8080/cgi-bin/hello.py
+# Expected: Connection timeout/error - server waits for remaining bytes
 ```
 
 ### **Port Issues Testing - Comprehensive Audit Coverage**
