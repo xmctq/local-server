@@ -37,10 +37,83 @@ impl Config {
         let mut config: Config = serde_json::from_str(&content)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
 
+        // Apply defaults to missing fields BEFORE cleaning and validating
+        config.apply_defaults();
+        
         // Clean and validate configuration
         config.clean_and_validate();
 
         Ok(config)
+    }
+
+    /// Apply default values to missing configuration fields
+    pub fn apply_defaults(&mut self) {
+        println!("🔧 Applying default configuration values...");
+        let mut defaults_applied = false;
+
+        for (server_idx, server) in self.servers.iter_mut().enumerate() {
+            let server_display_name = server.server_name.as_deref()
+                .unwrap_or(&format!("Server {}", server_idx + 1));
+
+            // Apply server-level defaults
+            if server.server_name.is_none() {
+                let default_name = format!("server{}", server_idx + 1);
+                server.server_name = Some(default_name.clone());
+                println!("   📝 Server {}: Applied default server_name = '{}'", server_idx + 1, default_name);
+                defaults_applied = true;
+            }
+            
+            if server.client_max_body_size.is_none() {
+                server.client_max_body_size = Some(1024 * 1024); // 1MB default
+                println!("   📏 {}: Applied default client_max_body_size = 1MB (1,048,576 bytes)", server_display_name);
+                defaults_applied = true;
+            }
+            
+            // Apply route-level defaults
+            for (route_idx, route) in server.routes.iter_mut().enumerate() {
+                let mut route_defaults = Vec::new();
+
+                // Default methods: Allow GET and POST if not specified
+                if route.methods.is_none() {
+                    route.methods = Some(vec!["GET".to_string(), "POST".to_string()]);
+                    route_defaults.push("methods = [GET, POST]");
+                }
+                
+                // Default root: Use www/server_name if not specified
+                if route.root.is_none() {
+                    let server_name = server.server_name.as_ref()
+                        .map(|name| format!("www/{}", name))
+                        .unwrap_or_else(|| "www".to_string());
+                    route.root = Some(server_name.clone());
+                    route_defaults.push(&format!("root = '{}'", server_name));
+                }
+                
+                // Default index file
+                if route.index.is_none() {
+                    route.index = Some("index.html".to_string());
+                    route_defaults.push("index = 'index.html'");
+                }
+                
+                // Default directory listing (disabled for security)
+                if route.directory_listing.is_none() {
+                    route.directory_listing = Some(false);
+                    route_defaults.push("directory_listing = false");
+                }
+
+                // Print route defaults if any were applied
+                if !route_defaults.is_empty() {
+                    println!("   🛤️  {} route '{}': Applied defaults: {}", 
+                             server_display_name, route.path, route_defaults.join(", "));
+                    defaults_applied = true;
+                }
+            }
+        }
+
+        if !defaults_applied {
+            println!("   ✅ No defaults needed - all configuration values provided");
+        } else {
+            println!("   ✅ Default configuration applied successfully");
+        }
     }
 
     pub fn clean_and_validate(&mut self) {

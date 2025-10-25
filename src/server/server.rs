@@ -156,7 +156,6 @@ impl VirtualHostManager {
         }
         
         for token in timed_out_tokens {
-            println!("Closing timed-out connection: {}", token.0);
             self.handle_connection_close(token);
         }
     }
