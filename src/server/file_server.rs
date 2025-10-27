@@ -196,7 +196,7 @@ impl FileServer {
     }
 
     /// Generate HTML directory listing
-    fn generate_directory_listing(dir_path: &Path, request_path: &str) -> io::Result<String> {
+    pub fn generate_directory_listing(dir_path: &Path, request_path: &str) -> io::Result<String> {
         let entries = fs::read_dir(dir_path)?;
         let dir_name = request_path.trim_end_matches('/');
         let display_name = if dir_name.is_empty() { "/" } else { dir_name };

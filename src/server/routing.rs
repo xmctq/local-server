@@ -246,12 +246,12 @@ pub fn route_request(
             match request.method {
                 Method::GET | Method::HEAD => {
                     // Compute file path
-                    let mut file_path = &request_path[route.path.len()..];
+                    let file_path = &request_path[route.path.len()..];
                     
                     // Special case: for /files route, force directory listing for any path
                     // COMMENTED OUT: This forces directory listing even when index files exist
                     // Now follows nginx behavior: index files take precedence over directory listing
-                    /*
+                    
                     if route.path == "/files" {
                         let allow_directory_listing = route.directory_listing.unwrap_or(false);
                         if allow_directory_listing {
@@ -271,7 +271,7 @@ pub fn route_request(
                                     &format!("/files{}", file_path)
                                 };
 
-                                match FileServer::generate_directory_listing_public(&full_dir_path, request_dir_path) {
+                                match FileServer::generate_directory_listing(&full_dir_path, request_dir_path) {
                                     Ok(listing_html) => {
                                         let response = if request.method == Method::HEAD {
                                             HttpResponse::head("text/html", listing_html.len())
@@ -293,12 +293,11 @@ pub fn route_request(
                             }
                         }
                     }
-                    */
                     
-                    if file_path.is_empty() || file_path == "/" {
-                        file_path = route.index.as_deref().unwrap_or("index.html");
-                    }
-
+                    
+                    // Don't default to index.html here - let serve_file_with_options handle it
+                    // This way, directory listing can work properly when file_path is empty
+                    
                     // Get directory listing and index file config from route
                     let allow_directory_listing = route.directory_listing.unwrap_or(false);
                     let index_file = route.index.as_deref().unwrap_or("index.html");
@@ -351,11 +350,10 @@ pub fn route_request(
                     }
 
                     // For non-multipart POST requests, treat like GET (serve static files)
-                    let mut file_path = &request_path[route.path.len()..];
-                    if file_path.is_empty() || file_path == "/" {
-                        file_path = route.index.as_deref().unwrap_or("index.html");
-                    }
-
+                    let file_path = &request_path[route.path.len()..];
+                    
+                    // Don't default to index.html here - let serve_file_with_options handle it
+                    
                     // Get directory listing and index file config from route
                     let allow_directory_listing = route.directory_listing.unwrap_or(false);
                     let index_file = route.index.as_deref().unwrap_or("index.html");
