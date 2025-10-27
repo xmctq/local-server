@@ -39,71 +39,105 @@ impl Config {
 
         // Apply defaults to missing fields BEFORE cleaning and validating
         config.apply_defaults();
-        
+
         // Clean and validate configuration
         config.clean_and_validate();
 
         Ok(config)
     }
 
+    #[allow(dead_code)]
     /// Apply default values to missing configuration fields
     pub fn apply_defaults(&mut self) {
         println!("🔧 Applying default configuration values...");
         let mut defaults_applied = false;
 
         for (server_idx, server) in self.servers.iter_mut().enumerate() {
-            let server_display_name = server.server_name.as_deref()
-                .unwrap_or(&format!("Server {}", server_idx + 1));
+            // Fix: Apply server-level defaults first, then create display name
 
             // Apply server-level defaults
             if server.server_name.is_none() {
                 let default_name = format!("server{}", server_idx + 1);
                 server.server_name = Some(default_name.clone());
-                println!("   📝 Server {}: Applied default server_name = '{}'", server_idx + 1, default_name);
+                println!(
+                    "   📝 Server {}: Applied default server_name = '{}'",
+                    server_idx + 1,
+                    default_name
+                );
                 defaults_applied = true;
             }
-            
+
+            // Fix: Create server_display_name AFTER modifying server.server_name
+            let server_display_name = server.server_name.as_deref().unwrap_or("Unknown Server");
+
             if server.client_max_body_size.is_none() {
                 server.client_max_body_size = Some(1024 * 1024); // 1MB default
-                println!("   📏 {}: Applied default client_max_body_size = 1MB (1,048,576 bytes)", server_display_name);
+                println!(
+                    "   📏 {}: Applied default client_max_body_size = 1MB (1,048,576 bytes)",
+                    server_display_name
+                );
                 defaults_applied = true;
             }
-            
+
             // Apply route-level defaults
-            for (route_idx, route) in server.routes.iter_mut().enumerate() {
+            for (_route_idx, route) in server.routes.iter_mut().enumerate() {
                 let mut route_defaults = Vec::new();
 
                 // Default methods: Allow GET and POST if not specified
                 if route.methods.is_none() {
                     route.methods = Some(vec!["GET".to_string(), "POST".to_string()]);
-                    route_defaults.push("methods = [GET, POST]");
+                    route_defaults.push("methods = [GET, POST]".to_string());
                 }
-                
+
                 // Default root: Use www/server_name if not specified
                 if route.root.is_none() {
-                    let server_name = server.server_name.as_ref()
-                        .map(|name| format!("www/{}", name))
-                        .unwrap_or_else(|| "www".to_string());
+                    let server_name = if let Some(name) = server.server_name.as_ref() {
+                        format!("www/{}", name)
+                    } else {
+                        "www".to_string()
+                    };
                     route.root = Some(server_name.clone());
-                    route_defaults.push(&format!("root = '{}'", server_name));
+                    route_defaults.push(format!("root = '{}'", server_name));
                 }
-                
-                // Default index file
-                if route.index.is_none() {
-                    route.index = Some("index.html".to_string());
-                    route_defaults.push("index = 'index.html'");
-                }
-                
-                // Default directory listing (disabled for security)
-                if route.directory_listing.is_none() {
-                    route.directory_listing = Some(false);
-                    route_defaults.push("directory_listing = false");
+
+                // CONDITIONAL defaults based on directory_listing setting
+                match route.directory_listing {
+                    Some(true) => {
+                        // Directory listing enabled - don't force an index file
+                        // Only set index if explicitly missing AND user didn't configure directory listing
+                        // Since they want directory listing, respect that choice
+                        if route.index.is_none() {
+                            // Don't set a default index - let directory listing work
+                            route_defaults.push("index = none (directory listing enabled)".to_string());
+                        }
+                    }
+                    Some(false) => {
+                        // Directory listing disabled - ensure we have an index file
+                        if route.index.is_none() {
+                            route.index = Some("index.html".to_string());
+                            route_defaults.push("index = 'index.html' (directory listing disabled)".to_string());
+                        }
+                    }
+                    None => {
+                        // Directory listing not specified - apply both defaults
+                        if route.index.is_none() {
+                            route.index = Some("index.html".to_string());
+                            route_defaults.push("index = 'index.html'".to_string());
+                        }
+                        
+                        route.directory_listing = Some(false); // Security default
+                        route_defaults.push("directory_listing = false".to_string());
+                    }
                 }
 
                 // Print route defaults if any were applied
                 if !route_defaults.is_empty() {
-                    println!("   🛤️  {} route '{}': Applied defaults: {}", 
-                             server_display_name, route.path, route_defaults.join(", "));
+                    // println!(
+                    //     "   🛤️  {} route '{}': Applied defaults: {}",
+                    //     server_display_name,
+                    //     route.path,
+                    //     route_defaults.join(", ")
+                    // );
                     defaults_applied = true;
                 }
             }
@@ -173,10 +207,15 @@ impl Config {
         if !duplicates.is_empty() {
             let default_name = format!("Server {}", server_idx + 1);
             let server_name = server.server_name.as_deref().unwrap_or(&default_name);
-            eprintln!("🚨 Configuration Error: Server '{}' has duplicate port(s): {:?}",
-                     server_name, duplicates);
+            eprintln!(
+                "🚨 Configuration Error: Server '{}' has duplicate port(s): {:?}",
+                server_name, duplicates
+            );
             eprintln!("   Duplicate ports detected and automatically removed.");
-            eprintln!("   Original ports: {:?} → Cleaned ports: {:?}", original_ports, cleaned_ports);
+            eprintln!(
+                "   Original ports: {:?} → Cleaned ports: {:?}",
+                original_ports, cleaned_ports
+            );
 
             // Update the server's ports with the cleaned list
             server.ports = cleaned_ports;
@@ -191,25 +230,37 @@ impl Config {
         for (server_idx, server) in self.servers.iter().enumerate() {
             for &port in &server.ports {
                 let key = (server.host.clone(), port);
-                port_to_servers.entry(key).or_insert_with(Vec::new).push(server_idx);
+                port_to_servers
+                    .entry(key)
+                    .or_insert_with(Vec::new)
+                    .push(server_idx);
             }
         }
 
         // Report conflicts where multiple servers use the same host:port
         for ((host, port), server_indices) in port_to_servers {
             if server_indices.len() > 1 {
-                let server_names: Vec<String> = server_indices.iter()
+                let server_names: Vec<String> = server_indices
+                    .iter()
                     .map(|&idx| {
-                        self.servers[idx].server_name.as_deref()
+                        self.servers[idx]
+                            .server_name
+                            .as_deref()
                             .unwrap_or(&format!("Server {}", idx + 1))
                             .to_string()
                     })
                     .collect();
 
-                eprintln!("⚠️  Port Conflict Detected: {}:{} is configured for multiple servers: [{}]",
-                         host, port, server_names.join(", "));
+                eprintln!(
+                    "⚠️  Port Conflict Detected: {}:{} is configured for multiple servers: [{}]",
+                    host,
+                    port,
+                    server_names.join(", ")
+                );
                 eprintln!("   This will be resolved using virtual hosting based on hostname.");
-                eprintln!("   Ensure different server_name values are configured for proper routing.");
+                eprintln!(
+                    "   Ensure different server_name values are configured for proper routing."
+                );
             }
         }
     }
@@ -222,13 +273,16 @@ impl Config {
 
         // Map each host:port to the server names that use it
         for (server_idx, server) in self.servers.iter().enumerate() {
-            let server_name = server.server_name.as_deref()
+            let server_name = server
+                .server_name
+                .as_deref()
                 .unwrap_or(&format!("Server {}", server_idx + 1))
                 .to_string();
 
             for &port in &server.ports {
                 let key = (server.host.clone(), port);
-                port_to_server_names.entry(key)
+                port_to_server_names
+                    .entry(key)
                     .or_insert_with(Vec::new)
                     .push((server_idx, server_name.clone()));
             }
@@ -241,7 +295,8 @@ impl Config {
                 let mut name_counts: HashMap<String, Vec<usize>> = HashMap::new();
 
                 for (server_idx, server_name) in server_entries {
-                    name_counts.entry(server_name)
+                    name_counts
+                        .entry(server_name)
                         .or_insert_with(Vec::new)
                         .push(server_idx);
                 }
@@ -250,11 +305,18 @@ impl Config {
                     if server_indices.len() > 1 {
                         eprintln!("🚨 Configuration Error: Multiple servers with same server_name '{}' on {}:{}",
                                  server_name, host, port);
-                        eprintln!("   Servers affected: {:?}", server_indices.iter()
-                            .map(|&idx| format!("Server {}", idx + 1))
-                            .collect::<Vec<_>>());
+                        eprintln!(
+                            "   Servers affected: {:?}",
+                            server_indices
+                                .iter()
+                                .map(|&idx| format!("Server {}", idx + 1))
+                                .collect::<Vec<_>>()
+                        );
                         eprintln!("   Virtual hosting requires unique server_name values for proper routing.");
-                        eprintln!("   The first server with this name will handle all requests for '{}'", server_name);
+                        eprintln!(
+                            "   The first server with this name will handle all requests for '{}'",
+                            server_name
+                        );
                     }
                 }
             }
@@ -272,7 +334,11 @@ impl Config {
                 client_max_body_size: Some(1024 * 1024), // 1MB default
                 routes: vec![RouteConfig {
                     path: "/".to_string(),
-                    methods: Some(vec!["GET".to_string(), "POST".to_string(), "DELETE".to_string()]),
+                    methods: Some(vec![
+                        "GET".to_string(),
+                        "POST".to_string(),
+                        "DELETE".to_string(),
+                    ]),
                     redirect: None,
                     root: Some("www".to_string()),
                     index: Some("index.html".to_string()),
