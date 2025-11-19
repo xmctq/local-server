@@ -56,9 +56,11 @@ impl StreamingConnection {
         })
     }
 
-
     /// Try to read data from socket and parse HTTP request with body size limit
-    pub fn try_read_with_limit(&mut self, max_body_size: Option<usize>) -> io::Result<Option<HttpRequest>> {
+    pub fn try_read_with_limit(
+        &mut self,
+        max_body_size: Option<usize>,
+    ) -> io::Result<Option<HttpRequest>> {
         let mut total_bytes_read = 0;
 
         // Keep reading until WouldBlock to get all available data
@@ -76,7 +78,6 @@ impl StreamingConnection {
                 Ok(n) => {
                     total_bytes_read += n;
                     let new_data = &temp_buffer[..n];
-
 
                     // Add data to buffer
                     self.buffer.extend_from_slice(new_data);
@@ -115,10 +116,11 @@ impl StreamingConnection {
         }
     }
 
-
     /// Try to parse request from current buffer with body size limit
-    fn try_parse_request_with_limit(&mut self, max_body_size: Option<usize>) -> Result<Option<HttpRequest>, String> {
-
+    fn try_parse_request_with_limit(
+        &mut self,
+        max_body_size: Option<usize>,
+    ) -> Result<Option<HttpRequest>, String> {
         // Try to advance parsing based on current state
         loop {
             let old_state = self.state.clone();
@@ -134,7 +136,9 @@ impl StreamingConnection {
                         return Ok(Some(self.build_request()?));
                     }
                 }
-                ConnectionState::ReadingChunkedBody { mut current_chunk_size } => {
+                ConnectionState::ReadingChunkedBody {
+                    mut current_chunk_size,
+                } => {
                     if self.try_parse_chunked_body(&mut current_chunk_size)? {
                         return Ok(Some(self.build_request()?));
                     }
@@ -158,18 +162,17 @@ impl StreamingConnection {
         Ok(None) // Need more data
     }
 
-
-
     /// Try to parse headers from buffer with body size limit
-    fn try_parse_headers_with_limit(&mut self, max_body_size: Option<usize>) -> Result<Option<HttpRequest>, String> {
+    fn try_parse_headers_with_limit(
+        &mut self,
+        max_body_size: Option<usize>,
+    ) -> Result<Option<HttpRequest>, String> {
         let header_separator = b"\r\n\r\n";
 
         // Look for end of headers
         let search_slice = &self.buffer[self.parsed_position..];
 
-        if let Some(headers_end) =
-            self.find_sequence(search_slice, header_separator)
-        {
+        if let Some(headers_end) = self.find_sequence(search_slice, header_separator) {
             let absolute_headers_end = self.parsed_position + headers_end;
             let headers_data = &self.buffer[self.parsed_position..absolute_headers_end];
 
@@ -208,7 +211,11 @@ impl StreamingConnection {
                     let value = line[colon_pos + 1..].trim().to_string();
 
                     // Validate header name (must not be empty and contain valid characters)
-                    if key.is_empty() || !key.chars().all(|c| c.is_ascii() && !c.is_control() && c != ':') {
+                    if key.is_empty()
+                        || !key
+                            .chars()
+                            .all(|c| c.is_ascii() && !c.is_control() && c != ':')
+                    {
                         return Err("Malformed header name".to_string());
                     }
 
@@ -222,7 +229,7 @@ impl StreamingConnection {
             self.headers = Some(headers.clone());
             self.parsed_position = absolute_headers_end + header_separator.len();
 
-            // Determine next state based on headers
+            // Determine next state based on headers - if chunked or content-length
             if let Some(transfer_encoding) = headers.get("transfer-encoding") {
                 if transfer_encoding.to_lowercase().contains("chunked") {
                     self.state = ConnectionState::ReadingChunkedBody {
@@ -232,11 +239,12 @@ impl StreamingConnection {
                 }
             }
 
+            // ... fallback to Content-Length ...
+
             if let Some(content_length_str) = headers.get("content-length") {
                 let content_length: usize = content_length_str
                     .parse()
                     .map_err(|_| "Invalid Content-Length")?;
-
 
                 // Apply body size limits from config or default
                 let max_size = max_body_size.unwrap_or(10 * 1024 * 1024); // Default 10MB
@@ -260,7 +268,6 @@ impl StreamingConnection {
             // No Content-Length or Transfer-Encoding, assume no body
             self.state = ConnectionState::RequestComplete;
             return Ok(Some(self.build_request()?));
-        } else {
         }
 
         Ok(None) // Need more data for headers
@@ -269,7 +276,6 @@ impl StreamingConnection {
     /// Try to parse body with known Content-Length
     fn try_parse_body(&mut self, expected_length: usize) -> Result<bool, String> {
         let available_body = self.buffer.len() - self.parsed_position;
-
 
         if available_body >= expected_length {
             // We have enough data for the complete body
@@ -290,6 +296,7 @@ impl StreamingConnection {
         current_chunk_size: &mut Option<usize>,
     ) -> Result<bool, String> {
         loop {
+            // Part 1: Do we know the next chunk's size? if not, read it.
             if current_chunk_size.is_none() {
                 // Need to read chunk size
                 if let Some(chunk_size) = self.try_read_chunk_size()? {
@@ -305,6 +312,7 @@ impl StreamingConnection {
                 }
             }
 
+            // Part 2: Now we know the size of the chunk, read that many bytes
             if let Some(size) = current_chunk_size {
                 // Read chunk data
                 if self.try_read_chunk_data(*size)? {
@@ -385,7 +393,6 @@ impl StreamingConnection {
         if needle.is_empty() || haystack.len() < needle.len() {
             return None;
         }
-
 
         for i in 0..=(haystack.len() - needle.len()) {
             if haystack[i..i + needle.len()] == *needle {

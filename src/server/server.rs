@@ -1,17 +1,17 @@
-use super::streaming_connection::StreamingConnection;
 use super::event_manager::EventManager;
 use super::routing;
 use super::socket::SocketManager;
+use super::streaming_connection::StreamingConnection;
 use crate::auth;
 use crate::cgi::CgiHandler;
 use crate::config::Config;
 use crate::error::ErrorPages;
 use crate::http::HttpResponse;
-use mio::{Interest, Token};
-use std::io::Write;
 use mio::net::TcpListener;
+use mio::{Interest, Token};
 use std::collections::HashMap;
 use std::io;
+use std::io::Write;
 
 // Aka the main server that manages virtual hosts, connections, and events
 pub struct VirtualHostManager {
@@ -19,10 +19,10 @@ pub struct VirtualHostManager {
     socket_manager: SocketManager,
     event_manager: EventManager,
     connections: HashMap<Token, StreamingConnection>, // Active client connections
-    listeners: Vec<TcpListener>,                   // Listen for new connections
-    auth_manager: auth::AuthManager,               // Authentication manager
-    cgi_handler: CgiHandler,                       // CGI execution handler
-    next_token_id: usize,                          // Monotonic counter for unique tokens
+    listeners: Vec<TcpListener>,                      // Listen for new connections
+    auth_manager: auth::AuthManager,                  // Authentication manager
+    cgi_handler: CgiHandler,                          // CGI execution handler
+    next_token_id: usize,                             // Monotonic counter for unique tokens
 }
 
 impl VirtualHostManager {
@@ -56,23 +56,30 @@ impl VirtualHostManager {
 
         println!("✅ Virtual host manager ready! Listening for connections...");
 
-        // 3. Start main loop
-        self.event_loop() // Wait for events and handle them
+        // 3. Start main loop to wait for events and handle them
+        self.event_loop() // ← Single-threaded event loop
     }
 
     /// Print detailed virtual host configuration information
     fn print_server_info(&self) {
         println!("\n📊 Virtual Host Configuration:");
         println!("==============================");
-        println!("Total virtual hosts configured: {}", self.config.servers.len());
+        println!(
+            "Total virtual hosts configured: {}",
+            self.config.servers.len()
+        );
 
         for (i, server) in self.config.servers.iter().enumerate() {
             println!("\n🖥️  Virtual Host {} Configuration:", i + 1);
-            println!("   Server Name: {}", server.server_name.as_deref().unwrap_or("Default"));
+            println!(
+                "   Server Name: {}",
+                server.server_name.as_deref().unwrap_or("Default")
+            );
             println!("   Host: {}", server.host);
             println!("   Ports: {:?}", server.ports);
             let max_body_size = server.client_max_body_size.unwrap_or(1024 * 1024);
-            println!("   Max Body Size: {} bytes ({:.2} MB)",
+            println!(
+                "   Max Body Size: {} bytes ({:.2} MB)",
                 max_body_size,
                 max_body_size as f64 / (1024.0 * 1024.0)
             );
@@ -83,7 +90,8 @@ impl VirtualHostManager {
 
             println!("   Routes ({}):", server.routes.len());
             for route in &server.routes {
-                println!("     📁 {} -> {} (Methods: {:?})",
+                println!(
+                    "     📁 {} -> {} (Methods: {:?})",
                     route.path,
                     route.root.as_deref().unwrap_or("N/A"),
                     route.methods
@@ -122,6 +130,7 @@ impl VirtualHostManager {
     /// Main event loop: wait for events and handle them
     fn event_loop(&mut self) -> Result<(), io::Error> {
         loop {
+            // ← Infinite loop on main thread
             // Wait for events (timeout after 1 second to allow periodic cleanup)
             let events = self.event_manager.wait_for_events(1000)?;
 
@@ -146,15 +155,15 @@ impl VirtualHostManager {
     /// Clean up connections that have timed out
     fn cleanup_timed_out_connections(&mut self) {
         const TIMEOUT_SECONDS: u64 = 10;
-        
+
         let mut timed_out_tokens = Vec::new();
-        
+
         for (token, connection) in &self.connections {
             if connection.is_timed_out(TIMEOUT_SECONDS) {
                 timed_out_tokens.push(*token);
             }
         }
-        
+
         for token in timed_out_tokens {
             self.handle_connection_close(token);
         }
@@ -195,7 +204,7 @@ impl VirtualHostManager {
                     self.connections.insert(client_token, client_conn);
                 }
                 Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    // No more pending connections right now
+                    // No more pending connections right now so break
                     break;
                 }
                 Err(e) => return Err(e),
@@ -206,16 +215,20 @@ impl VirtualHostManager {
     }
 
     fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
-
         // Read and parse HTTP request from streaming connection
         let request_result = if let Some(connection) = self.connections.get_mut(&client_token) {
             // Get the server port this connection is on
-            let server_port = connection.stream.local_addr()
+            let server_port = connection
+                .stream
+                .local_addr()
                 .map(|addr| addr.port())
                 .unwrap_or(8080);
 
             // Find server config to get body size limit
-            let server_config = self.config.servers.iter()
+            let server_config = self
+                .config
+                .servers
+                .iter()
                 .find(|srv| srv.ports.contains(&server_port))
                 .unwrap_or(&self.config.servers[0]);
 
@@ -223,13 +236,13 @@ impl VirtualHostManager {
 
             match connection.try_read_with_limit(max_body_size) {
                 Ok(Some(http_request)) => Some((Ok(http_request), connection.addr)), // Complete request parsed
-                Ok(None) => return Ok(()),                          // Partial request, wait for more
+                Ok(None) => return Ok(()), // Partial request, wait for more
                 Err(e) => {
                     // Only log errors that are not normal client disconnections
                     if e.kind() != io::ErrorKind::ConnectionAborted {
                         println!("Failed to parse HTTP request: {}", e);
                     }
-                    Some((Err(e), connection.addr))                 // Parse error, close connection
+                    Some((Err(e), connection.addr)) // Parse error, close connection
                 }
             }
         } else {
@@ -239,30 +252,41 @@ impl VirtualHostManager {
         // Process request outside of borrow
         if let Some((Ok(http_request), client_addr)) = request_result {
             // Determine if we should keep connection alive
-            let client_wants_close = http_request.headers.get("connection")
+            let client_wants_close = http_request
+                .headers
+                .get("connection")
                 .map(|v| v.to_lowercase() == "close")
                 .unwrap_or(false);
 
-            let connection_requests = self.connections.get(&client_token)
+            let connection_requests = self
+                .connections
+                .get(&client_token)
                 .map(|c| c.requests_handled)
                 .unwrap_or(0);
 
             let will_close = connection_requests >= 4 || client_wants_close; // Close after 5th request
 
             // Find server config using virtual host resolution (Host header + port)
-            let server_port = self.connections.get(&client_token)
+            let server_port = self
+                .connections
+                .get(&client_token)
                 .and_then(|conn| conn.stream.local_addr().ok())
                 .map(|addr| addr.port())
                 .unwrap_or(8080);
 
             // Extract Host header for virtual host matching
-            let host_header = http_request.headers.get("host")
+            let host_header = http_request
+                .headers
+                .get("host")
                 .map(|s| s.as_str())
                 .unwrap_or("");
 
             // Parse host header to separate hostname and port
             let (host_part, _) = if let Some(colon_pos) = host_header.find(':') {
-                (&host_header[..colon_pos], Some(&host_header[colon_pos + 1..]))
+                (
+                    &host_header[..colon_pos],
+                    Some(&host_header[colon_pos + 1..]),
+                )
             } else {
                 (host_header, None)
             };
@@ -270,19 +294,24 @@ impl VirtualHostManager {
             // Virtual host resolution:
             // 1. First try to match server_name against hostname from Host header
             // 2. If no match, find first server that listens on this port (default for this port)
-            let server_config = self.config.servers.iter()
+            let server_config = self
+                .config
+                .servers
+                .iter()
                 .find(|srv| {
                     // Check if server_name matches the hostname from Host header
                     if let Some(ref server_name) = srv.server_name {
-                        srv.ports.contains(&server_port) &&
-                        (server_name == host_header || server_name == host_part)
+                        srv.ports.contains(&server_port)
+                            && (server_name == host_header || server_name == host_part)
                     } else {
                         false
                     }
                 })
                 .or_else(|| {
                     // Fallback: first server that listens on this port
-                    self.config.servers.iter()
+                    self.config
+                        .servers
+                        .iter()
                         .find(|srv| srv.ports.contains(&server_port))
                 })
                 .unwrap_or(&self.config.servers[0]);
@@ -294,7 +323,14 @@ impl VirtualHostManager {
             }
 
             //  Route the request using the selected server config
-            let mut response = match routing::route_request(&http_request, &client_addr, server_config, &mut self.auth_manager, &mut self.cgi_handler, &error_pages) {
+            let mut response = match routing::route_request(
+                &http_request,
+                &client_addr,
+                server_config,
+                &mut self.auth_manager,
+                &mut self.cgi_handler,
+                &error_pages,
+            ) {
                 Ok(resp) => resp,
                 Err(err) => {
                     println!("Routing error: {}", err);
@@ -306,7 +342,9 @@ impl VirtualHostManager {
             if will_close {
                 response.headers.insert("Connection".into(), "close".into());
             } else {
-                response.headers.insert("Connection".into(), "keep-alive".into());
+                response
+                    .headers
+                    .insert("Connection".into(), "keep-alive".into()); // ← HTTP/1.1
             }
 
             //  Send response
@@ -320,25 +358,33 @@ impl VirtualHostManager {
             } else {
                 // Reset connection for next request (HTTP keep-alive)
                 if let Some(connection) = self.connections.get_mut(&client_token) {
-                    connection.reset();
+                    connection.reset(); // ← Reuse same connection!
                 }
             }
         } else if let Some((Err(err), _client_addr)) = request_result {
+            // This handles parsing errors
+            // 1. Malformed HTTP request → 400 Bad Request
+            // 2. Request body too large → 413 Payload Too Large
+            // 3. URI too long → 414 URI Too Long
+            // 4. Directory traversal attempt → 403 Forbidden
+            // 5. Connection aborted → Clean close (no error response)
+
             // Handle parsing errors - but skip normal client disconnections
             if err.kind() == io::ErrorKind::ConnectionAborted {
                 // Normal client disconnection - just close connection quietly
                 self.handle_connection_close(client_token);
             } else {
                 // Actual parsing errors with proper HTTP status codes
-                let (status_code, status_message) = if err.to_string().contains("directory traversal") {
-                    (403, "Forbidden")
-                } else if err.to_string().contains("URI too long") {
-                    (414, "URI Too Long")
-                } else if err.to_string().contains("Request body too large") {
-                    (413, "Payload Too Large")
-                } else {
-                    (400, "Bad Request")
-                };
+                let (status_code, status_message) =
+                    if err.to_string().contains("directory traversal") {
+                        (403, "Forbidden")
+                    } else if err.to_string().contains("URI too long") {
+                        (414, "URI Too Long")
+                    } else if err.to_string().contains("Request body too large") {
+                        (413, "Payload Too Large")
+                    } else {
+                        (400, "Bad Request")
+                    };
 
                 println!("Failed to parse HTTP request: {}", err);
                 if let Some(connection) = self.connections.get_mut(&client_token) {
@@ -370,7 +416,6 @@ impl VirtualHostManager {
 
         Ok(())
     }
-
 
     /// Clean up a connection that's being closed
     fn handle_connection_close(&mut self, client_token: Token) {

@@ -335,7 +335,27 @@ pub fn route_request(
                 Method::POST => {
                     // Handle POST requests (file upload, form submission, etc.)
 
-                    // Check if this is a multipart file upload
+                    // Check if this route has file upload configured
+                    if let Some(upload_dir) = &route.upload_dir {
+                        // This route handles file uploads
+                        if let Some(content_type) = request.headers.get("content-type") {
+                            if content_type.starts_with("multipart/form-data") {
+                                match handle_file_upload(&request.body, content_type, upload_dir) {
+                                    Ok(json_response) => {
+                                        let mut response = HttpResponse::ok(json_response.as_bytes(), "application/json");
+                                        response.headers.insert("Access-Control-Allow-Origin".to_string(), "*".to_string());
+                                        return Ok(response);
+                                    }
+                                    Err(error) => {
+                                        return Ok(HttpResponse::error_with_message(400, "Bad Request", &error));
+                                    }
+                                }
+                            }
+                        }
+                        return Ok(HttpResponse::error_with_pages(400, "Invalid upload request", error_pages));
+                    }
+                    
+                    // Check if this is a multipart file upload (fallback to root if no upload_dir)
                     if let Some(content_type) = request.headers.get("content-type") {
                         if content_type.starts_with("multipart/form-data") {
                             match handle_file_upload(&request.body, content_type, root) {
@@ -436,13 +456,30 @@ pub fn route_request(
                     // Compute file path
                     let mut file_path = &request_path[route.path.len()..];
                     if file_path.is_empty() || file_path == "/" {
-                        file_path = route.index.as_deref().unwrap_or("index.html");
+                        return Ok(HttpResponse::error(400, "Bad Request: No file specified"));
                     }
+                    
+                    // Security: prevent directory traversal
+                    if file_path.contains("..") || file_path.starts_with('.') {
+                        return Ok(HttpResponse::error(403, "Forbidden"));
+                    }
+                    
                     let full_path = std::path::Path::new(route.root.as_deref().unwrap_or("www"))
                         .join(file_path.trim_start_matches('/'));
+                    
+                    // Security: verify it's a file, not a directory
+                    if full_path.is_dir() {
+                        return Ok(HttpResponse::error(403, "Forbidden: Cannot delete directories"));
+                    }
+                    
                     match std::fs::remove_file(&full_path) {
                         Ok(_) => {
-                            return Ok(HttpResponse::ok(b"File deleted", "text/plain"));
+                            // Return JSON response for modern APIs
+                            let filename = full_path.file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("unknown");
+                            let response_body = format!(r#"{{"success": true, "deleted": "{}"}}"#, filename);
+                            return Ok(HttpResponse::ok(response_body.as_bytes(), "application/json"));
                         }
                         Err(e) => {
                             use std::io::ErrorKind;

@@ -54,6 +54,7 @@ impl EventManager {
             Some(Duration::from_millis(timeout_ms as u64))
         };
 
+        // This uses epoll (Linux) / kqueue (macOS) / IOCP (Windows)
         self.poll.poll(&mut self.events, timeout)?; // call poll to wait for events
         
         let mut ready_events = Vec::new();
@@ -68,6 +69,7 @@ impl EventManager {
             ready_events.push((token, readable, writable, error));
         }
         
+        // Returns which sockets have activity
         // Returns a list of (Token, bool, bool, bool) - (token, readable, writable, error)
         Ok(ready_events)
     }

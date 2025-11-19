@@ -29,6 +29,7 @@ pub struct RouteConfig {
     pub directory_listing: Option<bool>,
     pub cgi_extension: Option<String>,
     pub cgi_path: Option<String>,
+    pub upload_dir: Option<String>, // Directory where uploaded files will be saved
 }
 
 impl Config {

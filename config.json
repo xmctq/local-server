@@ -8,12 +8,18 @@
         "404": "www/server1/errors/404.html",
         "405": "www/server1/errors/405.html"
       },
-      "client_max_body_size": 1048576,
+      "client_max_body_size": 10485760,
       "routes": [
         {
-          "path": "/upload/",
-          "methods": ["POST", "GET"],
-          "root": "www/server1/uploads"
+          "path": "/upload",
+          "methods": ["POST"],
+          "upload_dir": "uploads"
+        },
+        {
+          "path": "/uploads/",
+          "methods": ["GET", "DELETE"],
+          "root": "uploads",
+          "directory_listing": true
         },
         {
           "path": "/",
