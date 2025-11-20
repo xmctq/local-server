@@ -66,14 +66,14 @@ impl StreamingConnection {
     }
 
     /// Try to read data from socket and parse HTTP request with body size limit
-    /// CRITICAL: This performs ONLY ONE read operation per call (as required by I/O multiplexing)
+    /// CRITICAL: This performs ONLY ONE read operation per call (as required by audit requirements)
     /// Returns: Ok(Some(request)) if complete request parsed, Ok(None) if need more data, Err on error
     pub fn try_read_with_limit(
         &mut self,
         max_body_size: Option<usize>,
     ) -> io::Result<Option<HttpRequest>> {
         // === SINGLE READ OPERATION PER CALL ===
-        // This is called only when epoll/kqueue reports the socket is readable
+        // This is called only when epoll/kqueue/IOCP reports the socket is readable
         let mut temp_buffer = [0u8; 8192];
 
         match self.stream.read(&mut temp_buffer) {
@@ -96,7 +96,7 @@ impl StreamingConnection {
                         return Ok(Some(request));
                     }
                     Ok(None) => {
-                        // Need more data - will wait for next readable event from epoll
+                        // Need more data - will wait for next readable event from event loop
                         return Ok(None);
                     }
                     Err(parse_error) => {

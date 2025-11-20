@@ -160,61 +160,27 @@ pub fn route_request(
                     // Compute file path
                     let file_path = &request_path[route.path.len()..];
                     
-                    // Special case: for /files route, force directory listing for any path
-                    // COMMENTED OUT: This forces directory listing even when index files exist
-                    // Now follows nginx behavior: index files take precedence over directory listing
-                    
-                    if route.path == "/files" {
-                        let allow_directory_listing = route.directory_listing.unwrap_or(false);
-                        if allow_directory_listing {
-                            // Use the remaining path after /files as the directory to list
-                            let dir_path = if file_path.is_empty() || file_path == "/" {
-                                "." // Root directory
-                            } else {
-                                file_path.trim_start_matches('/')
-                            };
-
-                            let full_dir_path = std::path::Path::new(root).join(dir_path);
-                            if full_dir_path.exists() && full_dir_path.is_dir() {
-                                // Make sure the request path includes /files prefix for proper links
-                                let request_dir_path = if file_path.is_empty() || file_path == "/" {
-                                    "/files"
-                                } else {
-                                    &format!("/files{}", file_path)
-                                };
-
-                                match FileServer::generate_directory_listing(&full_dir_path, request_dir_path) {
-                                    Ok(listing_html) => {
-                                        let response = if request.method == Method::HEAD {
-                                            HttpResponse::head("text/html", listing_html.len())
-                                        } else {
-                                            HttpResponse::ok(listing_html.as_bytes(), "text/html")
-                                        };
-                                        return Ok(response);
-                                    }
-                                    Err(err) => {
-                                        let code = match err.kind() {
-                                            io::ErrorKind::NotFound => 404,
-                                            io::ErrorKind::PermissionDenied => 403,
-                                            _ => 500,
-                                        };
-                                        let message = err.to_string();
-                                        return Ok(HttpResponse::error_with_pages(code, &message, error_pages));
-                                    }
-                                }
-                            }
-                        }
-                    }
-                    
-                    
-                    // Don't default to index.html here - let serve_file_with_options handle it
-                    // This way, directory listing can work properly when file_path is empty
-                    
                     // Get directory listing and index file config from route
                     let allow_directory_listing = route.directory_listing.unwrap_or(false);
-                    let index_file = route.index.as_deref().unwrap_or("index.html");
+                    
+                    // Determine what to serve based on path
+                    let final_path = if file_path.is_empty() || file_path == "/" {
+                        // Empty path means we're accessing the root of this route
+                        // Use "/" to tell serve_file_with_options to handle directory/index logic
+                        "/"
+                    } else {
+                        file_path
+                    };
+                    
+                    // Use index file from config, or default to "index.html" if not specified
+                    // BUT: if directory_listing is true and no index is configured, use empty string to skip index
+                    let index_file = if allow_directory_listing && route.index.is_none() {
+                        "" // No index file - force directory listing
+                    } else {
+                        route.index.as_deref().unwrap_or("index.html")
+                    };
 
-                    match FileServer::serve_file_with_options(root, file_path, allow_directory_listing, index_file) {
+                    match FileServer::serve_file_with_options(root, final_path, allow_directory_listing, index_file) {
                         Ok((contents, mime_type, _status_code)) => {
                             let response = if request.method == Method::HEAD {
                                 // HEAD should return headers only, no body
@@ -256,10 +222,16 @@ pub fn route_request(
                                     Ok(json_response) => {
                                         let mut response = HttpResponse::ok(json_response.as_bytes(), "application/json");
                                         response.headers.insert("Access-Control-Allow-Origin".to_string(), "*".to_string());
+                                        response.headers.insert("Access-Control-Allow-Methods".to_string(), "POST, OPTIONS".to_string());
+                                        response.headers.insert("Access-Control-Allow-Headers".to_string(), "Content-Type".to_string());
                                         return Ok(response);
                                     }
                                     Err(error) => {
-                                        return Ok(HttpResponse::error_with_pages(400, &error, error_pages));
+                                        let error_json = format!(r#"{{"success": false, "message": "{}"}}"#, error);
+                                        let mut response = HttpResponse::ok(error_json.as_bytes(), "application/json");
+                                        response.status_code = 400;
+                                        response.reason_phrase = "Bad Request".to_string();
+                                        return Ok(response);
                                     }
                                 }
                             }

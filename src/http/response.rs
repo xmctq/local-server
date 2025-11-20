@@ -45,7 +45,7 @@ impl HttpResponse {
         };
         headers.insert("Content-Type".into(), content_type);
         headers.insert("Content-Length".into(), body.len().to_string());
-        headers.insert("Connection".into(), "close".into());
+        headers.insert("Connection".into(), "keep-alive".into());
 
         HttpResponse {
             version: "HTTP/1.1".into(),

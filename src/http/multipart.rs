@@ -267,13 +267,20 @@ pub fn handle_file_upload(request_body: &[u8], content_type: &str, upload_dir: &
     let saved_files = form.save_files_to_directory(upload_dir)
         .map_err(|e| e.to_string())?;
 
-    // Return success message
+    // Return JSON response
     if saved_files.is_empty() {
-        Ok("No files uploaded".to_string())
+        Ok(r#"{"success": false, "message": "No files uploaded", "files": []}"#.to_string())
     } else {
-        Ok(format!("Successfully uploaded {} file(s): {}",
+        // Build JSON array of filenames
+        let files_json: Vec<String> = saved_files.iter()
+            .map(|f| format!(r#"{{"filename": "{}"}}"#, f))
+            .collect();
+        
+        Ok(format!(
+            r#"{{"success": true, "message": "Successfully uploaded {} file(s)", "files": [{}]}}"#,
             saved_files.len(),
-            saved_files.join(", ")))
+            files_json.join(", ")
+        ))
     }
 }
 

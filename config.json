@@ -11,28 +11,39 @@
       "client_max_body_size": 10485760,
       "routes": [
         {
+          "path": "/upload.html",
+          "methods": ["GET"],
+          "root": "www/server1",
+          "index": "upload.html"
+        },
+        {
           "path": "/upload",
           "methods": ["POST"],
-          "upload_dir": "uploads"
+          "upload_dir": "www/server1/uploads"
         },
         {
           "path": "/uploads/",
           "methods": ["GET", "DELETE"],
-          "root": "uploads",
+          "root": "www/server1/uploads",
+          "directory_listing": true
+        },
+        {
+          "path": "/uploads",
+          "methods": ["GET", "DELETE"],
+          "root": "www/server1/uploads"
+        },
+        {
+          "path": "/list",
+          "methods": ["GET"],
+          "root": "www/server1",
           "directory_listing": true
         },
         {
           "path": "/",
           "methods": ["GET", "POST", "PUT", "HEAD", "OPTIONS"],
           "root": "www/server1",
-          "index": "index.html",
+          "index": "indexx.html",
           "directory_listing": false
-        },
-        {
-          "path": "/files",
-          "methods": ["GET", "DELETE"],
-          "root": "www/server1",
-          "directory_listing": true
         },
         {
           "path": "/cgi-bin",

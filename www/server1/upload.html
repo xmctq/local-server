@@ -257,6 +257,56 @@
             margin-bottom: 15px;
         }
 
+        .gallery-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+            gap: 20px;
+            margin-top: 20px;
+        }
+
+        .gallery-card {
+            background: white;
+            border: 1px solid #ccc;
+            border-radius: 8px;
+            overflow: hidden;
+            transition: transform 0.2s;
+        }
+
+        .gallery-card:hover {
+            transform: translateY(-4px);
+            box-shadow: 0 4px 12px rgba(0,0,0,0.1);
+        }
+
+        .gallery-image {
+            width: 100%;
+            height: 200px;
+            object-fit: cover;
+            background: #f5f5f5;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 3rem;
+        }
+
+        .gallery-info {
+            padding: 15px;
+        }
+
+        .gallery-filename {
+            font-weight: 600;
+            color: var(--primary-color);
+            margin-bottom: 8px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .gallery-actions {
+            display: flex;
+            gap: 8px;
+            margin-top: 10px;
+        }
+
         @media (max-width: 768px) {
             .container {
                 padding: 15px;
@@ -270,6 +320,10 @@
                 flex-direction: column;
                 align-items: center;
             }
+
+            .gallery-grid {
+                grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+            }
         }
     </style>
 </head>
@@ -278,7 +332,7 @@
         <div class="header">
             <div class="nav-buttons">
                 <a href="/" class="btn btn-secondary">🏠 Dashboard</a>
-                <a href="/files" class="btn btn-secondary">📂 File Browser</a>
+                <a href="/list" class="btn btn-secondary">📂 File Browser</a>
             </div>
             <h1>File Upload Center</h1>
             <p style="color: var(--text-muted);">
@@ -323,6 +377,11 @@
             </div>
         </div>
 
+        <div class="upload-section" id="uploadedFilesSection" style="display: none;">
+            <h3>📸 Uploaded Files Gallery</h3>
+            <div class="gallery-grid" id="uploadedFilesList"></div>
+        </div>
+
         <div class="results-section" id="resultsSection">
             <h3>Upload Results</h3>
             <div id="uploadResults"></div>
@@ -338,7 +397,28 @@
         const uploadResults = document.getElementById('uploadResults');
         
         let selectedFiles = [];
+        let existingFiles = []; // Track files already on server
         const maxSize = 10 * 1024 * 1024; // 10MB
+
+        // Generate unique filename if file already exists
+        function generateUniqueFilename(filename, existingNames) {
+            if (!existingNames.includes(filename)) {
+                return filename;
+            }
+
+            const lastDot = filename.lastIndexOf('.');
+            const name = lastDot !== -1 ? filename.substring(0, lastDot) : filename;
+            const ext = lastDot !== -1 ? filename.substring(lastDot) : '';
+
+            let counter = 1;
+            let newFilename;
+            do {
+                newFilename = `${name}(${counter})${ext}`;
+                counter++;
+            } while (existingNames.includes(newFilename));
+
+            return newFilename;
+        }
 
         // Drag and drop functionality
         uploadArea.addEventListener('dragover', (e) => {
@@ -448,12 +528,25 @@
             uploadResults.innerHTML = '';
 
             for (let i = 0; i < selectedFiles.length; i++) {
-                const file = selectedFiles[i];
+                let file = selectedFiles[i];
                 
                 if (file.size > maxSize) {
                     addResult(`❌ ${file.name}: File too large (${(file.size/1024/1024).toFixed(2)}MB > 10MB)`, 'error');
                     continue;
                 }
+
+                // Check if filename already exists and rename if needed
+                const originalName = file.name;
+                const uniqueName = generateUniqueFilename(file.name, existingFiles);
+                
+                if (uniqueName !== originalName) {
+                    // Create a new File object with the unique name
+                    file = new File([file], uniqueName, { type: file.type });
+                    addResult(`ℹ️ ${originalName} renamed to ${uniqueName} (file already exists)`, 'success');
+                }
+                
+                // Add to existing files list
+                existingFiles.push(uniqueName);
 
                 const progressBar = document.getElementById(`progress-${i}`);
                 const progressFill = document.getElementById(`progress-fill-${i}`);
@@ -480,8 +573,25 @@
                         xhr.onload = () => {
                             if (progressFill) progressFill.style.width = '100%';
                             
+                            console.log('Upload response status:', xhr.status);
+                            console.log('Upload response text:', xhr.responseText);
+                            
                             if (xhr.status >= 200 && xhr.status < 300) {
-                                addResult(`✅ ${file.name}: Upload successful (${(file.size/1024).toFixed(1)} KB)`, 'success');
+                                try {
+                                    const response = JSON.parse(xhr.responseText);
+                                    console.log('Parsed response:', response);
+                                    if (response.success) {
+                                        addResult(`✅ ${file.name}: Upload successful (${(file.size/1024).toFixed(1)} KB)`, 'success');
+                                    } else {
+                                        addResult(`❌ ${file.name}: ${response.message}`, 'error');
+                                    }
+                                } catch (e) {
+                                    console.error('Failed to parse JSON:', e);
+                                    // If response isn't JSON, assume success based on status code
+                                    addResult(`✅ ${file.name}: Upload successful (${(file.size/1024).toFixed(1)} KB)`, 'success');
+                                }
+                                // Always reload files list after upload
+                                setTimeout(() => loadUploadedFiles(), 500);
                                 resolve();
                             } else {
                                 addResult(`❌ ${file.name}: Upload failed (${xhr.status}: ${xhr.statusText})`, 'error');
@@ -489,17 +599,26 @@
                             }
                         };
 
-                        xhr.onerror = () => {
-                            addResult(`❌ ${file.name}: Network error`, 'error');
+                        xhr.onerror = (e) => {
+                            console.error('XHR error:', e);
+                            addResult(`❌ ${file.name}: Network error - Connection failed`, 'error');
+                            reject();
+                        };
+
+                        xhr.ontimeout = () => {
+                            console.error('XHR timeout');
+                            addResult(`❌ ${file.name}: Upload timeout`, 'error');
                             reject();
                         };
 
                         xhr.open('POST', '/upload');
+                        xhr.timeout = 30000; // 30 second timeout
                         xhr.send(formData);
                     });
 
                 } catch (error) {
-                    addResult(`❌ ${file.name}: ${error.message}`, 'error');
+                    const errorMsg = error && error.message ? error.message : 'Upload failed';
+                    addResult(`❌ ${file.name}: ${errorMsg}`, 'error');
                 }
             }
 
@@ -509,7 +628,7 @@
             // Clear files after upload
             setTimeout(() => {
                 clearFiles();
-            }, 2000);
+            }, 1000);
         }
 
         function addResult(message, type) {
@@ -518,6 +637,125 @@
             resultDiv.textContent = message;
             uploadResults.appendChild(resultDiv);
         }
+
+        // Load and display uploaded files
+        async function loadUploadedFiles() {
+            try {
+                console.log('Loading uploaded files from /uploads/');
+                const response = await fetch('/uploads/');
+                
+                if (!response.ok) {
+                    console.error('Failed to fetch uploads:', response.status);
+                    return;
+                }
+                
+                const html = await response.text();
+                console.log('Received HTML, parsing...');
+                
+                // Parse the directory listing HTML
+                const parser = new DOMParser();
+                const doc = parser.parseFromString(html, 'text/html');
+                const links = doc.querySelectorAll('table tbody tr a');
+                
+                console.log('Found links:', links.length);
+                
+                const uploadedFilesSection = document.getElementById('uploadedFilesSection');
+                const uploadedFilesList = document.getElementById('uploadedFilesList');
+                
+                // Filter out parent directory and directories
+                const files = Array.from(links).filter(link => {
+                    const filename = link.textContent.trim();
+                    return filename !== '..' && !filename.endsWith('/') && filename !== '.gitkeep';
+                });
+                
+                console.log('Found files:', files.length);
+                
+                // Clear and rebuild existing files list
+                existingFiles = [];
+                
+                if (files.length > 0) {
+                    uploadedFilesSection.style.display = 'block';
+                    uploadedFilesList.innerHTML = '';
+                    
+                    files.forEach(link => {
+                        const filename = link.textContent.trim();
+                        let fileUrl = link.getAttribute('href');
+                        
+                        // Fix relative URLs - ensure they're absolute with /uploads/ prefix
+                        if (!fileUrl.startsWith('/uploads/')) {
+                            fileUrl = '/uploads/' + fileUrl.replace(/^\//, '');
+                        }
+                        
+                        console.log('Adding file:', filename, fileUrl);
+                        
+                        // Track existing filenames
+                        existingFiles.push(filename);
+                        
+                        addGalleryCard(filename, fileUrl);
+                    });
+                } else {
+                    uploadedFilesSection.style.display = 'none';
+                    console.log('No files to display');
+                }
+            } catch (error) {
+                console.error('Failed to load uploaded files:', error);
+            }
+        }
+
+        function addGalleryCard(filename, fileUrl) {
+            const uploadedFilesList = document.getElementById('uploadedFilesList');
+            
+            const isImage = /\.(jpg|jpeg|png|gif|bmp|webp|svg)$/i.test(filename);
+            
+            const card = document.createElement('div');
+            card.className = 'gallery-card';
+            
+            // Display image or file icon
+            const imageDisplay = isImage 
+                ? `<img src="${fileUrl}" alt="${filename}" class="gallery-image">`
+                : `<div class="gallery-image">${getFileIcon(filename)}</div>`;
+            
+            card.innerHTML = `
+                ${imageDisplay}
+                <div class="gallery-info">
+                    <div class="gallery-filename" title="${filename}">${filename}</div>
+                    <div class="gallery-actions">
+                        <a href="${fileUrl}" download="${filename}" class="btn btn-success btn-small" style="text-decoration: none;">
+                            ⬇️ Download
+                        </a>
+                        <button class="btn btn-danger btn-small" onclick="deleteFile('${filename}', '${fileUrl}')">
+                            🗑️ Delete
+                        </button>
+                    </div>
+                </div>
+            `;
+            
+            uploadedFilesList.appendChild(card);
+        }
+
+        async function deleteFile(filename, fileUrl) {
+            if (!confirm(`Are you sure you want to delete ${filename}?`)) {
+                return;
+            }
+            
+            try {
+                const response = await fetch(fileUrl, {
+                    method: 'DELETE'
+                });
+                
+                if (response.ok) {
+                    addResult(`✅ ${filename}: Deleted successfully`, 'success');
+                    loadUploadedFiles();
+                } else {
+                    addResult(`❌ ${filename}: Failed to delete (${response.status})`, 'error');
+                }
+            } catch (error) {
+                addResult(`❌ ${filename}: Network error during deletion`, 'error');
+            }
+        }
+
+        // Load uploaded files on page load
+        window.addEventListener('load', loadUploadedFiles);
     </script>
 </body>
 </html>

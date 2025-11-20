@@ -450,7 +450,7 @@ dd if=/dev/zero bs=1024 count=3072 | curl -X POST -H "Content-Type: text/plain" 
 **Test:**
 ```bash
 curl http://localhost:8080/        # Serves index.html
-curl http://localhost:8080/files/  # Serves index.html or directory listing
+curl http://localhost:8080/list/  # Serves index.html or directory listing
 ```
 
 ---
@@ -458,18 +458,22 @@ curl http://localhost:8080/files/  # Serves index.html or directory listing
 ### ✅ Accepted methods per route
 
 **Current config example:**
-- `/upload`: Only POST allowed
-- `/uploads/`: GET, DELETE allowed
+- `/upload.html`: GET to serve upload page
+- `/upload`: Only POST allowed (file uploads)
+- `/uploads/`: GET (directory listing), DELETE allowed
+- `/uploads`: GET (individual file access), DELETE allowed
 - `/`: GET, POST, PUT, HEAD, OPTIONS allowed
 
 **Test:**
 ```bash
 # Should succeed (method allowed)
-curl -X GET http://localhost:8080/files
+curl -X GET http://localhost:8080/list
+curl -X GET http://localhost:8080/upload.html
 
 # Should fail with 405 (method not allowed)
-curl -X POST http://localhost:8080/files
+curl -X POST http://localhost:8080/list
 curl -X DELETE http://localhost:8080/upload
+curl -X GET http://localhost:8080/upload
 ```
 
 ---
@@ -490,28 +494,39 @@ curl -X DELETE http://localhost:8080/upload
       "client_max_body_size": 10485760,
       "routes": [
         {
+          "path": "/upload.html",
+          "methods": ["GET"],
+          "root": "www/server1",
+          "index": "upload.html"
+        },
+        {
           "path": "/upload",
           "methods": ["POST"],
-          "upload_dir": "uploads"
+          "upload_dir": "www/server1/uploads"
         },
         {
           "path": "/uploads/",
           "methods": ["GET", "DELETE"],
-          "root": "uploads",
+          "root": "www/server1/uploads",
+          "directory_listing": true
+        },
+        {
+          "path": "/uploads",
+          "methods": ["GET", "DELETE"],
+          "root": "www/server1/uploads"
+        },
+        {
+          "path": "/list",
+          "methods": ["GET"],
+          "root": "www/server1",
           "directory_listing": true
         },
         {
           "path": "/",
           "methods": ["GET", "POST", "PUT", "HEAD", "OPTIONS"],
           "root": "www/server1",
-          "index": "index.html",
+          "index": "indexx.html",
           "directory_listing": false
-        },
-        {
-          "path": "/files",
-          "methods": ["GET", "DELETE"],
-          "root": "www/server1",
-          "directory_listing": true
         },
         {
           "path": "/cgi-bin",
@@ -580,7 +595,7 @@ curl -X DELETE http://localhost:8080/upload
           "directory_listing": true
         },
         {
-          "path": "/files",
+          "path": "/list",
           "methods": ["GET", "DELETE"],
           "root": "www/server2",
           "directory_listing": true
@@ -617,7 +632,7 @@ curl -X DELETE http://localhost:8080/upload
 ```bash
 curl -v http://localhost:8080/
 curl -v http://localhost:8080/index.html
-curl -v http://localhost:8080/files/
+curl -v http://localhost:8080/list/
 ```
 **Expected:** 200 OK with correct content
 
@@ -633,7 +648,7 @@ curl -X POST -F "file=@test.txt" http://localhost:8080/upload
 # Form data
 curl -X POST -d "key=value" http://localhost:8080/
 ```
-**Expected:** 200 OK, file uploaded to `uploads/`
+**Expected:** 200 OK, file uploaded to `www/server1/uploads/`
 
 ---
 
@@ -641,8 +656,8 @@ curl -X POST -d "key=value" http://localhost:8080/
 
 **Test:**
 ```bash
-# Create file first
-echo "test" > uploads/test.txt
+# Create file first (via upload)
+curl -X POST -F "file=@test.txt" http://localhost:8080/upload
 
 # Delete it
 curl -X DELETE http://localhost:8080/uploads/test.txt
@@ -746,7 +761,7 @@ curl -v -H "Cookie: $COOKIE" http://localhost:8080/auth/logout
 
 ### ✅ Directory listing
 
-**Test:** Navigate to `http://localhost:8080/files/`  
+**Test:** Navigate to `http://localhost:8080/list/`  
 **Expected:** 
 - Server1: 403 Forbidden or index.html (directory listing disabled)
 - Server2: HTML directory listing (if enabled) with sorted files/folders
@@ -1018,7 +1033,7 @@ curl -i -X POST -F "file=@test.txt" http://127.0.0.1:8080/upload   # ✅ 200 OK
 curl -i -X PUT http://127.0.0.1:8080/upload    # ❌ 405 Method Not Allowed
 
 # Test Server1 files route (GET, DELETE)
-curl -i -X GET http://127.0.0.1:8080/files     # ✅ 200 OK
+curl -i -X GET http://127.0.0.1:8080/list     # ✅ 200 OK
 
 # Test Server2 upload route (POST, PUT, GET)
 curl -i -X POST -F "file=@test.txt" http://127.0.0.1:8083/upload/ # ✅ 200 OK
@@ -1026,7 +1041,7 @@ curl -i -X PUT -F "file=@test.txt" http://127.0.0.1:8083/upload/  # ✅ 200 OK
 
 # Test DELETE functionality
 echo "test file for deletion" > www/server1/test_delete.txt
-curl -i -X DELETE http://127.0.0.1:8080/files/test_delete.txt  # ✅ 200 OK
+curl -i -X DELETE http://127.0.0.1:8080/list/test_delete.txt  # ✅ 200 OK
 ```
 
 ### **POST Requests and Body Handling**
@@ -1105,15 +1120,15 @@ diff binary_test.bin downloaded_binary.bin
 ### **Directory Listing**
 
 **Server1:** Directory listing disabled (production security)  
-**Server2:** Directory listing enabled on root and /files routes
+**Server2:** Directory listing enabled on root and /list routes
 
 ```bash
 # Test Server1 (listing disabled)
-curl -i http://127.0.0.1:8080/files/
+curl -i http://127.0.0.1:8080/list/
 # Expected: 403 Forbidden or index.html if present
 
 # Test Server2 (listing enabled)
-curl -i http://127.0.0.1:8083/files/
+curl -i http://127.0.0.1:8083/list/
 # Expected: HTML directory listing with files/folders table
 ```
 
@@ -1426,7 +1441,7 @@ src/
 - ✅ **Custom Error Pages:** Three-tier fallback system (custom → static → hardcoded)
 - ✅ **Body Size Limits:** Different limits per server (10MB vs 2MB)
 - ✅ **Route Configuration:** Per-server route definitions with method restrictions
-- ✅ **Configuration Validation:** Startup warnings for missing directories/files
+- ✅ **Configuration Validation:** Startup warnings for missing directories/list
 
 ### **Methods and Cookies**
 

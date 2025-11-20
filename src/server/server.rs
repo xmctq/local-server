@@ -263,7 +263,16 @@ impl VirtualHostManager {
 
             match connection.try_read_with_limit(max_body_size) {
                 Ok(Some(http_request)) => Some((Ok(http_request), connection.addr)), // Complete request parsed
-                Ok(None) => return Ok(()), // Partial request, wait for more
+                Ok(None) => {
+                    // Partial request - reregister to ensure we get notified for more data
+                    // This is critical for edge-triggered event systems (epoll/IOCP)
+                    self.event_manager.reregister(
+                        &mut connection.stream,
+                        client_token,
+                        Interest::READABLE
+                    )?;
+                    return Ok(()); // Wait for more data
+                }
                 Err(e) => {
                     // Only log errors that are not normal client disconnections
                     if e.kind() != io::ErrorKind::ConnectionAborted {
@@ -377,7 +386,8 @@ impl VirtualHostManager {
             // Queue response for sending (non-blocking write)
             if let Some(connection) = self.connections.get_mut(&client_token) {
                 // Add response to write buffer
-                connection.queue_response(&response.to_bytes());
+                let response_bytes = response.to_bytes();
+                connection.queue_response(&response_bytes);
                 
                 // Mark for close if needed
                 connection.close_after_write = will_close;

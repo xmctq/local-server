@@ -36,7 +36,7 @@ impl FileServer {
 
         // Default to index.html for root
         let requested_path = if path == "/" || path.trim().is_empty() {
-            "index.html"
+            index_file
         } else {
             path
         };
