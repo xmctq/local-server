@@ -17,47 +17,8 @@ pub fn route_request(
     cgi_handler: &mut CgiHandler,
     error_pages: &ErrorPages,
 ) -> Result<HttpResponse, io::Error> {
-    // Handle authentication routes first
-    if request.uri == "/login" {
-        if request.method == Method::GET {
-            return Ok(AuthManager::serve_login_form());
-        } else if request.method == Method::POST {
-            return Ok(auth_manager.handle_login(request));
-        } else {
-            return Ok(HttpResponse::error_with_pages(405, "Method Not Allowed", error_pages));
-        }
-    }
-
-    // Handle logout route
-    if request.uri == "/logout" {
-        if request.method == Method::GET || request.method == Method::POST {
-            return Ok(auth_manager.handle_logout(request));
-        } else {
-            return Ok(HttpResponse::error_with_pages(405, "Method Not Allowed", error_pages));
-        }
-    }
-
     // Extract path without query string for route matching
     let request_path = request.uri.split('?').next().unwrap_or(&request.uri);
-
-    // Check if route requires authentication
-    let requires_auth = request_path == "/secret" || request_path.starts_with("/protected/");
-    
-    if requires_auth {
-        match auth_manager.check_authorization(request) {
-            AuthResult::Authorized => {
-                // Continue with normal processing
-            }
-            AuthResult::Expired(username) => {
-                // Session expired - return auto-logout page
-                return Ok(auth_manager.handle_expired_session(&username));
-            }
-            AuthResult::Unauthorized => {
-                // No valid session - return 401
-                return Ok(HttpResponse::error_with_pages(401, "Unauthorized", error_pages));
-            }
-        }
-    }
 
     // Cleanup expired sessions periodically
     auth_manager.cleanup_expired_sessions();
@@ -101,75 +62,26 @@ pub fn route_request(
     };
 
     if let Some(route) = route {
+        // Check if route requires authentication (nginx-style auth_request)
+        if route.requires_auth.unwrap_or(false) {
+            match auth_manager.check_authorization(request) {
+                AuthResult::Authorized => {
+                    // Continue with normal processing
+                }
+                AuthResult::Expired(username) => {
+                    // Session expired - return auto-logout page
+                    return Ok(auth_manager.handle_expired_session(&username));
+                }
+                AuthResult::Unauthorized => {
+                    // No valid session - redirect to login
+                    return Ok(HttpResponse::redirect("/login"));
+                }
+            }
+        }
+
         if let Some(target) = &route.redirect {
             let response = HttpResponse::redirect(target);
             return Ok(response);
-        }
-
-        // Handle special protected routes
-        if request_path == "/secret" {
-            let body = r#"
-<!DOCTYPE html>
-<html>
-<head><title>Secret Page</title></head>
-<body>
-    <h1> Secret Page</h1>
-    <p>Congratulations! You are authenticated and can access this protected content.</p>
-    <p>This page is only accessible to logged-in users.</p>
-    <p><a href="/protected/dashboard">Visit Protected Dashboard</a></p>
-    <p><a href="/logout"> Logout</a></p>
-</body>
-</html>"#
-                .trim();
-            return Ok(HttpResponse::ok(body.as_bytes(), "text/html"));
-        }
-
-        if request_path.starts_with("/protected/") {
-            let path_segment = &request_path[11..]; // Remove "/protected/"
-            let body = match path_segment {
-                "dashboard" => r#"
-<!DOCTYPE html>
-<html>
-<head><title>Protected Dashboard</title></head>
-<body>
-    <h1> Protected Dashboard</h1>
-    <p>Welcome to your secure dashboard!</p>
-    <p>Only authenticated users can see this content.</p>
-    <ul>
-        <li><a href="/secret">Secret Page</a></li>
-        <li><a href="/protected/admin">Admin Panel</a></li>
-    </ul>
-    <p><a href="/logout"> Logout</a></p>
-</body>
-</html>"#
-                    .trim(),
-                "admin" => r#"
-<!DOCTYPE html>
-<html>
-<head><title>Admin Panel</title></head>
-<body>
-    <h1>Admin Panel</h1>
-    <p>Administrative functions and settings.</p>
-    <p>This is a protected administrative area.</p>
-    <p><a href="/protected/dashboard">Back to Dashboard</a></p>
-    <p><a href="/logout">Logout</a></p>
-</body>
-</html>"#
-                    .trim(),
-                _ => r#"
-<!DOCTYPE html>
-<html>
-<head><title>Protected Area</title></head>
-<body>
-    <h1> Protected Area</h1>
-    <p>You are in a protected section of the site.</p>
-    <p><a href="/protected/dashboard">Go to Dashboard</a></p>
-    <p><a href="/logout"> Logout</a></p>
-</body>
-</html>"#
-                    .trim(),
-            };
-            return Ok(HttpResponse::ok(body.as_bytes(), "text/html"));
         }
 
         // Handle CGI execution first if configured
@@ -454,7 +366,7 @@ pub fn route_request(
                 Method::DELETE => {
                     // Handle DELETE requests (file deletion)
                     // Compute file path
-                    let mut file_path = &request_path[route.path.len()..];
+                    let file_path = &request_path[route.path.len()..];
                     if file_path.is_empty() || file_path == "/" {
                         return Ok(HttpResponse::error(400, "Bad Request: No file specified"));
                     }

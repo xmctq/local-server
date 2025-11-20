@@ -30,6 +30,7 @@ pub struct RouteConfig {
     pub cgi_extension: Option<String>,
     pub cgi_path: Option<String>,
     pub upload_dir: Option<String>, // Directory where uploaded files will be saved
+    pub requires_auth: Option<bool>, // Whether this route requires authentication
 }
 
 impl Config {
@@ -347,6 +348,7 @@ impl Config {
                     cgi_extension: None,
                     cgi_path: None,
                     upload_dir: None,
+                    requires_auth: None,
                 }],
             }],
         }

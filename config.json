@@ -50,6 +50,46 @@
           "path": "/admin",
           "methods": ["GET"],
           "redirect": "/secret"
+        },
+        {
+          "path": "/auth/login",
+          "methods": ["GET", "POST"],
+          "root": "cgi-bin",
+          "cgi_extension": "py",
+          "cgi_path": "python",
+          "index": "login.py"
+        },
+        {
+          "path": "/auth/logout",
+          "methods": ["GET", "POST"],
+          "root": "cgi-bin",
+          "cgi_extension": "py",
+          "cgi_path": "python",
+          "index": "logout.py"
+        },
+        {
+          "path": "/login",
+          "methods": ["GET"],
+          "root": "www/server1/auth",
+          "index": "login.html"
+        },
+        {
+          "path": "/secret",
+          "methods": ["GET"],
+          "root": "www/server1/auth",
+          "index": "secret.html",
+          "requires_auth": true
+        },
+        {
+          "path": "/protected/",
+          "methods": ["GET"],
+          "root": "www/server1/protected",
+          "requires_auth": true
+        },
+        {
+          "path": "/logout",
+          "methods": ["GET"],
+          "redirect": "/auth/logout"
         }
       ]
     },
