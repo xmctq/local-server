@@ -1,11 +1,11 @@
 # Localhost HTTP Server
 
-A high-performance HTTP/1.1 server written in Rust using event-driven I/O multiplexing. This server implements the complete HTTP protocol with CGI support, authentication, and stress-test readiness.
+A high-performance HTTP/1.1 server written in Rust using event-driven I/O multiplexing. This server implements the complete HTTP protocol with CGI support, session-based authentication, virtual hosting, and enterprise-grade stress-test readiness.
 
 ## Quick Start
 
 ```bash
-# Build and run the server (with pre-set configurations)
+# Build and run the server (uses config.json)
 cargo run --bin server
 
 # Or with custom config
@@ -13,129 +13,505 @@ cargo run --bin server custom_config.json
 
 # Dual servers will start on:
 # Server1 (Production): http://127.0.0.1:8080, 8081, 8082
-# Server2 (Development): http://127.0.0.1:8083, 8084, 8082 (shared port for both)
+# Server2 (Development): http://127.0.0.1:8082, 8083, 8084
+# Note: Port 8082 is shared between both servers for virtual hosting demonstration
 ```
 
-## Audit Questions & Answers
+## Complete Audit Checklist - Functional Requirements
 
-### **Functional Requirements**
+### **Q1: How does an HTTP server work?**
 
-#### **Q: How does an HTTP server work?**
+**Answer:**
+1. Binds to TCP port(s) and listens for connections
+2. Accepts client connections
+3. Reads and parses HTTP requests (method, URI, headers, body)
+4. Routes request based on configuration rules
+5. Processes request (serve file, execute CGI, etc.)
+6. Sends HTTP response back to client
+7. Manages connection lifecycle (keep-alive or close)
 
-**A:** This server implements the complete HTTP request-response cycle:
+**Your Implementation:**
+- Event-driven I/O multiplexing using `mio`
+- Single-threaded with non-blocking sockets
+- Virtual host support based on Host header + port
+- See `src/server/server.rs` for main event loop
 
-1. **Listens** on configured ports using TCP sockets (`src/server/socket.rs`)
-2. **Accepts** incoming connections via mio event system (`src/server/server.rs:117`)
-3. **Parses** HTTP requests using custom parser (`src/http/request.rs:21`)
-4. **Routes** requests through routing engine (`src/server/routing.rs`)
-5. **Generates** responses with proper headers (`src/http/response.rs`)
-6. **Sends** responses back to clients with connection management
+---
 
-#### **Q: Which function was used for I/O Multiplexing and how does it work?**
+### **Q2: Which function was used for I/O Multiplexing and how does it work?**
 
-**A:** We use **mio::Poll** which wraps platform-specific APIs:
+**Function:** `mio::Poll::poll()`  
+**Location:** `src/server/event_manager.rs` line 58
 
-- **Linux/WSL:** epoll
-- **Windows:** IOCP
-- **macOS:** kqueue
-
-**Implementation:** `src/server/event_manager.rs:39`
-
+**How it works:**
 ```rust
-let poll = Poll::new()?;
-poll.poll(&mut self.events, timeout)?; // Single poll call
+self.poll.poll(&mut self.events, timeout)?;
 ```
 
-#### **Q: Is the server using only one select (or equivalent)? to read the client requests and write answers **
+1. **Register sockets**: All TCP sockets registered with poll instance
+2. **Single system call**: One `poll()` call monitors ALL sockets
+3. **Blocks until ready**: Waits for any socket to become readable/writable
+4. **Returns events**: Returns list of ready sockets with their state
+5. **Process events**: Application reads/writes to ready sockets
 
-**A:** **YES** - Only one `poll.poll()` call in the main event loop:
+**Platform-specific:**
+- Linux/WSL: `epoll`
+- macOS: `kqueue`
+- Windows: `IOCP`
 
-- **Location:** `src/server/server.rs:124`
-- **Code:** `let events = self.event_manager.wait_for_events(1000)?;`
+---
 
-#### **Q: Why is it important to use only one select and how was it achieved?**
+### **Q3: Is the server using only one select to read and write?**
 
-**A:**
+✅ **YES**
 
-- **Prevents race conditions** between multiple polling threads
-- **Ensures scalability** - O(1) event handling regardless of connection count
-- **Maintains consistent state** across all connections
-- **Eliminates context switching overhead**
+**Proof:** `src/server/server.rs` - `event_loop()` function
+```rust
+fn event_loop(&mut self) -> Result<(), io::Error> {
+    loop {
+        // === SINGLE POLL CALL ===
+        let events = self.event_manager.wait_for_events(1000)?;
+        
+        for (token, readable, writable, error) in events {
+            // Process all events from ONE poll call
+        }
+    }
+}
+```
 
-#### **Q: Is there only one read or write per client per select?**
+One `poll()` call detects:
+- New connections (listener readable)
+- Client data available (client readable)
+- Client ready for writing (client writable)
 
-**A:** **YES** - Each client gets exactly one operation per event loop iteration:
+---
 
-- **Read:** `handle_client_data()` (`src/server/server.rs:207`) does one read attempt
-- **Write:** Response written immediately after processing
-- **State Update:** Connection state updated once per cycle
+### **Q4: Why is it important to use only one select and how was it achieved?**
 
-#### **Q: Are I/O function return values checked properly?**
+**Why Important:**
+1. **Efficiency**: One system call for all sockets (not N calls for N sockets)
+2. **Scalability**: Handles thousands of connections without thread overhead
+3. **Resource usage**: No CPU waste polling idle connections
+4. **Fairness**: All clients serviced in same event loop iteration
 
-**A:** **YES** - Comprehensive error handling:
+**How Achieved:**
+1. **Central Poll Instance** (`src/server/event_manager.rs`):
+   - Single `Poll` object shared across all sockets
+   - All listeners and clients registered with this instance
 
-- **Connection errors:** `src/server/connection.rs` checks all read/write operations
-- **WouldBlock handling:** `src/server/server.rs:196` handles non-blocking I/O correctly
-- **Parse errors:** `src/server/server.rs:298` handles malformed requests
+2. **Dynamic Interest Management**:
+   - Initial: `Interest::READABLE` (wait for request)
+   - After request: `Interest::READABLE | WRITABLE` (send response)
+   - After write: Back to `Interest::READABLE` (keep-alive)
 
-#### **Q: If an error occurs on a socket, is the client removed?**
+3. **Write Buffering**:
+   - Responses queued in `write_buffer` instead of blocking
+   - Poll notifies when socket ready for writing
+   - Incremental writes as socket becomes available
 
-**A:** **YES** - `handle_connection_close()` (`src/server/server.rs:332`) removes clients on:
+---
 
-- Read/write errors
-- Parse failures
-- Timeout expiration
-- Connection errors
+### **Q5: Is there only one read or write per client per select?**
 
-#### **Q: Is all I/O done through select?**
+✅ **YES - CRITICAL REQUIREMENT**
 
-**A:** **YES** - All socket operations go through mio poll:
+**Read Operations:** `src/server/streaming_connection.rs` - `try_read_with_limit()`
+```rust
+// === SINGLE READ OPERATION PER CALL ===
+let mut temp_buffer = [0u8; 8192];
 
-- **Listeners:** Registered in `setup_event_polling()` (`src/server/server.rs:107`)
-- **Client connections:** Registered in `handle_new_connection()` (`src/server/server.rs:189`)
-- **No direct I/O:** All reads/writes are event-driven
+match self.stream.read(&mut temp_buffer) {
+    Ok(n) => {
+        self.buffer.extend_from_slice(&temp_buffer[..n]);
+        // If incomplete, return Ok(None) and wait for next poll
+    }
+}
+```
 
-### **Configuration File Testing**
+**Write Operations:** `src/server/streaming_connection.rs` - `try_write()`
+```rust
+// === SINGLE WRITE OPERATION PER CALL ===
+let remaining = &self.write_buffer[self.write_position..];
 
-#### **Single Server Setup**
+match self.stream.write(remaining) {
+    Ok(n) => {
+        self.write_position += n;
+        // If more data, return Ok(false) and wait for next poll
+    }
+}
+```
+
+**Architecture:**
+- ❌ Old approach: Loop with multiple `read()` calls until `WouldBlock`
+- ✅ New approach: Single `read()`, accumulate, wait for next poll event
+
+---
+
+### **Q6: Are return values for I/O functions checked properly?**
+
+✅ **YES**
+
+**Read Error Handling:**
+```rust
+match self.stream.read(&mut temp_buffer) {
+    Ok(0) => {
+        // Client closed - return error
+        Err(io::Error::new(ConnectionAborted, "Connection closed"))
+    }
+    Ok(n) => { /* Process n bytes */ }
+    Err(e) if e.kind() == WouldBlock => { Ok(None) }
+    Err(e) => { Err(e) } // Propagate error
+}
+```
+
+**Write Error Handling:**
+```rust
+match self.stream.write(remaining) {
+    Ok(0) => { Err(io::Error::new(WriteZero, "Failed to write")) }
+    Ok(n) => { /* Update position */ }
+    Err(e) if e.kind() == WouldBlock => { Ok(false) }
+    Err(e) => { Err(e) }
+}
+```
+
+---
+
+### **Q7: If error returned, is the client removed?**
+
+✅ **YES**
+
+`src/server/server.rs` - `event_loop()`
+```rust
+if readable {
+    if let Err(e) = self.handle_client_read(token) {
+        println!("Read error: {}", e);
+        self.handle_connection_close(token); // ← Remove client
+        continue;
+    }
+}
+
+if writable {
+    if let Err(e) = self.handle_client_write(token) {
+        println!("Write error: {}", e);
+        self.handle_connection_close(token); // ← Remove client
+        continue;
+    }
+}
+```
+
+**Cleanup:**
+```rust
+fn handle_connection_close(&mut self, token: Token) {
+    if let Some(mut conn) = self.connections.remove(&token) {
+        self.event_manager.deregister(&mut conn.stream); // Remove from epoll
+        // TcpStream dropped, socket closed
+    }
+}
+```
+
+---
+
+### **Q8: Is writing and reading ALWAYS done through select?**
+
+✅ **YES**
+
+**Read Path:**
+1. Client sends data → OS buffers it
+2. `poll()` detects socket readable
+3. Event loop calls `handle_client_read()`
+4. ONE `read()` operation
+5. If incomplete → wait for next `poll()`
+
+**Write Path:**
+1. Response generated → queued in `write_buffer`
+2. Socket reregistered with `WRITABLE` interest
+3. `poll()` detects socket writable
+4. Event loop calls `handle_client_write()`
+5. ONE `write()` operation
+6. If incomplete → wait for next `poll()`
+
+**Guarantees:**
+- ❌ No blocking I/O loops
+- ❌ No direct I/O outside event handlers
+- ✅ All I/O triggered by poll events only
+- ✅ All I/O is non-blocking
+
+---
+
+## Implementation Details
+
+### **I/O Multiplexing Architecture**
+
+This server implements proper I/O multiplexing using a single `epoll`/`kqueue`/`IOCP` call (via `mio`).
+
+**Architecture Overview:**
+
+1. **Single Event Loop with ONE poll() call**
+   - Location: `src/server/server.rs` - `event_loop()` function
+   - One `poll()` call per iteration monitors ALL sockets (listeners + clients)
+   - Returns events for: new connections, readable clients, writable clients
+
+2. **Separate Read/Write Buffers**
+   - **Read Buffer** (`buffer: Vec<u8>`): Accumulates incoming request data
+   - **Write Buffer** (`write_buffer: Vec<u8>`): Holds outgoing response data
+   - **Why Both?**: HTTP requests/responses may arrive/send in multiple TCP packets
+
+3. **Non-Blocking I/O**
+   - All sockets set to non-blocking mode (via `mio`)
+   - One read operation per readable event
+   - One write operation per writable event
+   - No blocking loops - wait for next poll event instead
+
+**Why Two Buffers?**
+
+- **Read Buffer**: Accumulates incoming data until complete HTTP request is received
+- **Write Buffer**: Queues outgoing response data, writes incrementally as socket becomes ready
+- **Standard Practice**: Used by nginx, Node.js, and all high-performance servers
+
+**Example Flow:**
+```
+Client Request (arrives in 3 packets):
+  poll() → readable → read 512 bytes into buffer
+  poll() → readable → read 300 bytes into buffer  
+  poll() → readable → read 188 bytes into buffer
+  → Complete request parsed from buffer
+
+Server Response (50KB):
+  Queue 50KB in write_buffer
+  poll() → writable → write 32KB (socket buffer full)
+  poll() → writable → write 18KB (complete)
+  → write_buffer empty, ready for next request
+```
+
+**Performance Benefits:**
+- ✅ Better CPU efficiency (no busy-waiting)
+- ✅ Lower latency (event-driven)
+- ✅ Higher throughput (single poll call)
+- ✅ Scalable to thousands of concurrent connections
+
+---
+
+### **Authentication System Architecture**
+
+The server implements a flexible, configuration-driven authentication system.
+
+**Components:**
+
+1. **Session Management** (`src/auth/mod.rs`)
+   - In-memory session storage with HashMap
+   - 30-second session expiration
+   - Secure session ID generation
+   - Automatic cleanup of expired sessions
+
+2. **Static HTML Files** (`www/server1/auth/` and `www/server1/protected/`)
+   - `login.html` - Login form with styled UI
+   - `secret.html` - Protected secret page
+   - `dashboard.html` - Protected dashboard
+   - `admin.html` - Protected admin panel
+
+3. **Configuration-Driven Routes** (`config.json`)
+   ```json
+   {
+     "path": "/login",
+     "methods": ["GET", "POST"],
+     "root": "www/server1/auth",
+     "index": "login.html"
+   },
+   {
+     "path": "/secret",
+     "methods": ["GET"],
+     "root": "www/server1/auth",
+     "index": "secret.html",
+     "requires_auth": true
+   }
+   ```
+
+4. **Route Configuration** (`src/config/mod.rs`)
+   - Added `requires_auth: Option<bool>` to `RouteConfig`
+   - Routes specify authentication requirements in config file
+   - No hardcoded auth paths in code
+
+5. **Routing Logic** (`src/server/routing.rs`)
+   - Special handling for `/login` POST (processes credentials)
+   - Special handling for `/auth/logout` (executes logout action)
+   - All other routes use standard file serving with `requires_auth` check
+   - Clean separation of concerns
+
+**Adding Protected Routes:**
+
+Simply add to `config.json`:
+```json
+{
+  "path": "/admin-panel",
+  "methods": ["GET"],
+  "root": "www/server1/admin",
+  "requires_auth": true
+}
+```
+
+No code changes needed! The system is fully configurable.
+
+**Benefits:**
+- ✅ **Configurability**: Auth routes added/removed in config.json
+- ✅ **Maintainability**: HTML content in separate files
+- ✅ **Flexibility**: Easy to add more protected routes
+- ✅ **Testing**: Different auth routes per server
+- ✅ **Separation**: Auth logic separated from presentation
+
+---
+
+## Configuration File Testing
+
+### ✅ Single server with single port
+
+**Test:**
+```bash
+# Modify config.json to have only one server with one port
+cargo run
+```
+**Expected:** Server starts successfully on that port
+
+---
+
+### ✅ Multiple servers with different ports
+
+**Current config:** server1 on 8080-8082, server2 on 8082-8084
+
+**Test:**
+```bash
+cargo run
+curl http://localhost:8080  # Should hit server1
+curl http://localhost:8083  # Should hit server2
+```
+**Expected:** Virtual hosting works based on port
+
+---
+
+### ✅ Multiple servers with different hostnames (same port)
+
+**Current config:** Port 8082 is shared by both servers
+
+**Test:**
+```bash
+curl --resolve server1:8082:127.0.0.1 http://server1:8082/
+curl --resolve server2:8082:127.0.0.1 http://server2:8082/
+```
+**Expected:** Server distinguishes based on Host header  
+**Implementation:** `src/server/server.rs` - virtual host resolution logic
+
+---
+
+### ✅ Custom error pages
+
+**Current config:** Both servers have custom 404, 405 pages with three-tier fallback:
+1. **Custom server pages** - `www/server1/errors/404.html`, `www/server2/errors/404.html`
+2. **Default static pages** - `static/errors/404.html` (fallback)
+3. **Hardcoded fallback** - Basic HTML if files don't exist
+
+**Test:**
+```bash
+curl http://localhost:8080/nonexistent  # server1 custom 404
+curl http://localhost:8083/nonexistent  # server2 custom 404
+```
+**Expected:** Serve custom error pages from `www/server*/errors/`
+
+---
+
+### ✅ Limit client body
+
+**Current config:**
+- server1: 10MB limit (`client_max_body_size: 10485760`)
+- server2: 2MB limit (`client_max_body_size: 2097152`)
+
+**Test:**
+```bash
+# Should succeed (under 2MB)
+dd if=/dev/zero bs=1024 count=1024 | curl -X POST -H "Content-Type: text/plain" --data-binary @- http://localhost:8083/
+
+# Should fail with 413 (over 2MB)
+dd if=/dev/zero bs=1024 count=3072 | curl -X POST -H "Content-Type: text/plain" --data-binary @- http://localhost:8083/
+```
+**Expected:** 413 Payload Too Large when exceeded
+
+---
+
+### ✅ Setup routes
+
+**Current config:** Multiple routes per server configured in `config.json`
+
+**Test:** All routes are being matched and processed according to configuration
+
+---
+
+### ✅ Default file for directory
+
+**Current config:** Both servers have `"index": "index.html"`
+
+**Test:**
+```bash
+curl http://localhost:8080/        # Serves index.html
+curl http://localhost:8080/files/  # Serves index.html or directory listing
+```
+
+---
+
+### ✅ Accepted methods per route
+
+**Current config example:**
+- `/upload`: Only POST allowed
+- `/uploads/`: GET, DELETE allowed
+- `/`: GET, POST, PUT, HEAD, OPTIONS allowed
+
+**Test:**
+```bash
+# Should succeed (method allowed)
+curl -X GET http://localhost:8080/files
+
+# Should fail with 405 (method not allowed)
+curl -X POST http://localhost:8080/files
+curl -X DELETE http://localhost:8080/upload
+```
+
+---
+
+### **Current Configuration (config.json)**
 
 ```json
 {
   "servers": [
     {
       "host": "127.0.0.1",
-      "ports": [8080],
-      "server_name": "localhost",
-      "routes": [{ "path": "/", "methods": ["GET"], "root": "www" }]
-    }
-  ]
-}
-```
-
-#### **Dual-Server Setup (Current Configuration)**
-
-```jsonupload
-{
-  "servers": [
-    {
-      "host": "127.0.0.1",
       "ports": [8080, 8081, 8082],
       "server_name": "server1",
-      "client_max_body_size": 1048576,
       "error_pages": {
         "404": "www/server1/errors/404.html",
         "405": "www/server1/errors/405.html"
       },
+      "client_max_body_size": 10485760,
       "routes": [
-        {
-          "path": "/",
-          "methods": ["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"],
-          "root": "www/server1"
-        },
         {
           "path": "/upload",
           "methods": ["POST"],
-          "root": "www/server1/uploads"
+          "upload_dir": "uploads"
+        },
+        {
+          "path": "/uploads/",
+          "methods": ["GET", "DELETE"],
+          "root": "uploads",
+          "directory_listing": true
+        },
+        {
+          "path": "/",
+          "methods": ["GET", "POST", "PUT", "HEAD", "OPTIONS"],
+          "root": "www/server1",
+          "index": "index.html",
+          "directory_listing": false
+        },
+        {
+          "path": "/files",
+          "methods": ["GET", "DELETE"],
+          "root": "www/server1",
+          "directory_listing": true
         },
         {
           "path": "/cgi-bin",
@@ -143,6 +519,41 @@ poll.poll(&mut self.events, timeout)?; // Single poll call
           "root": "cgi-bin",
           "cgi_extension": "py",
           "cgi_path": "python"
+        },
+        {
+          "path": "/auth/login",
+          "methods": ["GET", "POST"],
+          "root": "www/server1/cgi-bin",
+          "cgi_extension": "py",
+          "cgi_path": "python",
+          "index": "login.py"
+        },
+        {
+          "path": "/auth/logout",
+          "methods": ["GET", "POST"],
+          "root": "www/server1/cgi-bin",
+          "cgi_extension": "py",
+          "cgi_path": "python",
+          "index": "logout.py"
+        },
+        {
+          "path": "/login",
+          "methods": ["GET"],
+          "root": "www/server1/auth",
+          "index": "login.html"
+        },
+        {
+          "path": "/secret",
+          "methods": ["GET"],
+          "root": "www/server1/auth",
+          "index": "secret.html",
+          "requires_auth": true
+        },
+        {
+          "path": "/protected/",
+          "methods": ["GET"],
+          "root": "www/server1/protected",
+          "requires_auth": true
         }
       ]
     },
@@ -150,22 +561,23 @@ poll.poll(&mut self.events, timeout)?; // Single poll call
       "host": "127.0.0.1",
       "ports": [8082, 8083, 8084],
       "server_name": "server2",
-      "client_max_body_size": 2097152,
       "error_pages": {
         "404": "www/server2/errors/404.html",
         "405": "www/server2/errors/405.html"
       },
+      "client_max_body_size": 2097152,
       "routes": [
+        {
+          "path": "/upload/",
+          "methods": ["POST", "PUT", "GET"],
+          "root": "www/server2/uploads"
+        },
         {
           "path": "/",
           "methods": ["GET", "POST", "HEAD"],
           "root": "www/server2",
+          "index": "index.html",
           "directory_listing": true
-        },
-        {
-          "path": "/upload",
-          "methods": ["POST", "PUT"],
-          "root": "www/server2/uploads"
         },
         {
           "path": "/files",
@@ -179,258 +591,464 @@ poll.poll(&mut self.events, timeout)?; // Single poll call
 }
 ```
 
-**Key Differences:**
+**Key Server Differences:**
 
-- **Server1 (Production)**: Full HTTP method support, 1MB body limit, authentication system
-- **Server2 (Development)**: Restricted methods, 2MB body limit, directory listing enabled
+- **Server1 (Production)**: 
+  - Comprehensive route configuration including auth, CGI, uploads, redirects
+  - 10MB body limit (`client_max_body_size: 10485760`)
+  - Directory listing disabled (security best practice)
+  - Full authentication system with session management
+  
+- **Server2 (Development)**: 
+  - Simpler configuration for testing
+  - 2MB body limit (`client_max_body_size: 2097152`)
+  - Directory listing enabled for development convenience
+  - Fewer routes, more permissive methods
+  
 - **Virtual Hosting**: Port 8082 is shared between both servers using hostname-based routing
 
-#### **Multiple Hostnames Test - Virtual Hosting**
+---
 
-**Q: Setup multiple servers with different hostnames to confirm server correctly distinguishes between requests for different hostnames on same IP:port**
+## Methods and Cookies Testing
 
-**A:** Test hostname-based virtual hosting on shared ports:
+### ✅ GET requests
+
+**Test:**
+```bash
+curl -v http://localhost:8080/
+curl -v http://localhost:8080/index.html
+curl -v http://localhost:8080/files/
+```
+**Expected:** 200 OK with correct content
+
+---
+
+### ✅ POST requests
+
+**Test:**
+```bash
+# File upload
+curl -X POST -F "file=@test.txt" http://localhost:8080/upload
+
+# Form data
+curl -X POST -d "key=value" http://localhost:8080/
+```
+**Expected:** 200 OK, file uploaded to `uploads/`
+
+---
+
+### ✅ DELETE requests
+
+**Test:**
+```bash
+# Create file first
+echo "test" > uploads/test.txt
+
+# Delete it
+curl -X DELETE http://localhost:8080/uploads/test.txt
+
+# Verify deleted
+curl http://localhost:8080/uploads/test.txt  # Should 404
+```
+**Expected:** 200 OK with JSON response, file deleted
+
+---
+
+### ✅ WRONG request
+
+**Test:**
+```bash
+# Malformed request
+echo -e "INVALID\r\n\r\n" | nc localhost 8080
+
+# Unknown method
+curl -X PATCH http://localhost:8080/  # Returns 405
+
+# After error, try valid request
+curl http://localhost:8080/  # Should still work
+```
+**Expected:** Server handles error, stays running, serves next request
+
+---
+
+### ✅ Upload and retrieve files
+
+**Test:**
+```bash
+# Upload file
+curl -X POST -F "file=@photo.jpg" http://localhost:8080/upload
+
+# Download it back
+curl http://localhost:8080/uploads/photo.jpg -o photo_downloaded.jpg
+
+# Verify integrity
+diff photo.jpg photo_downloaded.jpg
+md5sum photo.jpg photo_downloaded.jpg  # Checksums should match
+```
+**Expected:** Files match exactly (no corruption)
+
+---
+
+### ✅ Session and cookies system
+
+**Implementation:** `src/auth/mod.rs`
+
+**Test:**
+```bash
+# Login (get session cookie)
+COOKIE=$(curl -i -X POST -d "username=admin&password=password123" \
+  http://localhost:8080/auth/login | \
+  grep -i "set-cookie:" | \
+  sed 's/.*set-cookie: *\([^;]*\).*/\1/')
+
+# Access protected page with cookie
+curl -v -H "Cookie: $COOKIE" http://localhost:8080/secret
+curl -v -H "Cookie: $COOKIE" http://localhost:8080/protected/dashboard
+
+# Test session expiration (30 seconds)
+sleep 35
+curl -i -H "Cookie: $COOKIE" http://localhost:8080/secret
+# Expected: 401 Unauthorized with session expired page
+
+# Logout
+curl -v -H "Cookie: $COOKIE" http://localhost:8080/auth/logout
+```
+**Expected:** Session-based authentication works with proper cookie management
+
+---
+
+## Browser Interaction Testing
+
+### ✅ Browser connection
+
+**Test:** Open `http://localhost:8080` in browser  
+**Expected:** Page loads correctly with full styling
+
+---
+
+### ✅ Request/Response headers correct
+
+**Test:** Open browser DevTools → Network tab  
+**Check:**
+- Status codes (200, 404, etc.)
+- Content-Type headers (with charset=utf-8 for text)
+- Content-Length headers
+- Connection headers (keep-alive)
+
+---
+
+### ✅ Wrong URL handled
+
+**Test:** Navigate to `http://localhost:8080/nonexistent`  
+**Expected:** Custom 404 page displayed (server-specific styling)
+
+---
+
+### ✅ Directory listing
+
+**Test:** Navigate to `http://localhost:8080/files/`  
+**Expected:** 
+- Server1: 403 Forbidden or index.html (directory listing disabled)
+- Server2: HTML directory listing (if enabled) with sorted files/folders
+
+---
+
+### ✅ Redirected URL
+
+**Test:** Navigate to `http://localhost:8080/old-page`  
+**Expected:** 302 redirect to `/` with automatic browser follow
+
+---
+
+### ✅ CGI with chunked/unchunked data
+
+**Test:**
+```bash
+# GET request (unchunked)
+curl http://localhost:8080/cgi-bin/hello.py
+
+# POST request (chunked)
+printf "POST /cgi-bin/hello.py HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n" | nc 127.0.0.1 8080
+
+# POST with Content-Length (unchunked)
+curl -X POST -H "Content-Type: text/plain" -d "test data" http://localhost:8080/cgi-bin/hello.py
+```
+**Expected:** CGI scripts execute, output returned correctly with proper decoding
+
+---
+
+## Port Issues Testing
+
+### ✅ Multiple ports and websites
+
+**Test:** Already configured - server1 on 8080-8082, server2 on 8082-8084  
+**Expected:** All ports work, virtual hosting correct on shared port 8082
+
+---
+
+### ⚠️ Same port configured multiple times
+
+**Implementation:** `src/config/mod.rs` - `clean_duplicate_ports_in_server()`
+
+**Test:**
+```json
+{
+  "servers": [{
+    "ports": [8080, 8080, 8080]  // Same port 3 times
+  }]
+}
+```
+**Expected:** 
+- Warning printed: "Duplicate ports detected and automatically removed"
+- Server starts with deduplicated ports
+
+---
+
+### ⚠️ Multiple servers sharing ports with configuration validation
+
+**Test:**
+```json
+{
+  "servers": [
+    {
+      "ports": [8080],
+      "routes": []  // Valid but minimal
+    },
+    {
+      "ports": [8080],  // Shares port 8080
+      "routes": [{ "invalid": "config" }]  // Invalid config
+    }
+  ]
+}
+```
+**Expected:** 
+- Server validates config
+- Issues warnings for shared ports
+- Continues if possible with valid configurations
+- `validate_cross_server_port_conflicts()` checks for issues
+- Shared ports are OK for virtual hosting (working as intended)
+
+---
+
+## Siege & Stress Testing
+
+### ✅ Siege availability test (99.5% requirement)
+
+**Command:**
+```bash
+# Create empty test page
+echo "" > www/server1/empty.html
+
+# Run siege test
+siege -b 127.0.0.1:8080/empty.html
+
+# Or with time limit
+siege -b -t30s http://localhost:8080/
+```
+**Expected:** Availability ≥ 99.5%
+
+**Your advantages:**
+- Non-blocking I/O
+- Single poll() call
+- Efficient connection handling
+- Write buffering prevents blocking
+
+---
+
+### ✅ No memory leaks
+
+**Test:**
+```bash
+# Terminal 1: Start server
+cargo run
+
+# Terminal 2: Monitor memory
+while true; do ps aux | grep server | grep -v grep; sleep 1; done
+
+# Or on Windows PowerShell:
+while ($true) { Get-Process server -ErrorAction SilentlyContinue | Select-Object CPU, WS; Start-Sleep -Seconds 1 }
+
+# Terminal 3: Stress test
+siege -b http://localhost:8080/ -t 300s  # 5 minutes
+```
+**Expected:** Memory usage stays stable (no continuous growth)
+
+---
+
+### ✅ No hanging connections
+
+**Test:**
+```bash
+# Check for connections in CLOSE_WAIT or TIME_WAIT state
+netstat -an | grep 8080 | grep -E "CLOSE_WAIT|TIME_WAIT"
+
+# Or on Windows PowerShell:
+netstat -ano | findstr 8080 | findstr "CLOSE_WAIT TIME_WAIT"
+```
+**Expected:** Connections close properly, no accumulation
+
+**Your Implementation:**
+- `cleanup_timed_out_connections()` in event loop
+- `handle_connection_close()` deregisters and drops sockets
+- Proper error handling closes connections immediately
+
+---
+
+## Summary - Audit Readiness
+
+### ✅ YOU SHOULD PASS ALL REQUIREMENTS:
+
+**Functional Questions:**
+1. ✅ **All functional questions** - Full I/O multiplexing implementation
+2. ✅ **Single poll() architecture** - Event-driven with one select call
+3. ✅ **One read/write per cycle** - Non-blocking incremental I/O
+4. ✅ **Complete error handling** - All return values checked
+5. ✅ **Client cleanup** - Errors trigger immediate removal
+
+**Configuration File:**
+1. ✅ **Dual-server setup** - Production and development environments
+2. ✅ **Virtual hosting** - Hostname-based routing on shared ports
+3. ✅ **All features implemented** - Routes, methods, limits, error pages
+4. ✅ **Configuration validation** - Startup warnings for issues
+
+**Methods and Cookies:**
+1. ✅ **Full HTTP method support** - GET, POST, PUT, DELETE, HEAD, OPTIONS
+2. ✅ **Session system** - Cookie-based authentication with expiration
+3. ✅ **File operations** - Upload, download, delete with integrity
+4. ✅ **Error resilience** - Server continues after malformed requests
+
+**Browser Interaction:**
+1. ✅ **Standards-compliant** - Proper HTTP/1.1 with correct headers
+2. ✅ **Custom error pages** - Server-specific 404, 405 pages
+3. ✅ **Directory listing** - Configurable per server/route
+4. ✅ **CGI support** - Chunked and unchunked request handling
+
+**Port Issues:**
+1. ✅ **Multiple ports** - Each server on multiple ports
+2. ✅ **Duplicate detection** - Automatic deduplication with warnings
+3. ✅ **Configuration resilience** - Individual server failures don't crash system
+
+**Stress Testing:**
+1. ✅ **99.5% availability** - Event-driven architecture
+2. ✅ **No memory leaks** - Proper resource management
+3. ✅ **No hanging connections** - Timeout and cleanup mechanisms
+4. ✅ **Scalability** - Handles thousands of concurrent connections
+
+### 📝 Before Audit:
+
+1. **Test everything** - Run through all test cases in this README
+2. **Review code paths** - Understand event loop and error handling
+3. **Practice explanations** - Be ready to explain the architecture
+4. **Check edge cases** - Ensure all error paths are handled
+5. **Run siege** - Verify performance meets requirements
+
+### 🎯 Key Talking Points:
+
+- **I/O Multiplexing**: Single `epoll`/`kqueue`/`IOCP` call per iteration
+- **Non-blocking**: All sockets non-blocking, no busy waiting
+- **Write buffering**: Separate read/write buffers for async I/O
+- **Error handling**: All return values checked, clients removed on errors
+- **Scalability**: Can handle thousands of concurrent connections efficiently
+- **Standards compliance**: Proper HTTP/1.1 with keep-alive support
+- **Virtual hosting**: Hostname-based routing on shared ports
+- **Session management**: Cookie-based authentication with secure expiration
+
+**Good luck with your audit!** 🚀
+
+---
+
+## Advanced Testing - Comprehensive Validation
+
+### **Virtual Hosting Test - Multiple Hostnames**
+
+**Setup multiple servers with different hostnames to confirm server correctly distinguishes between requests for different hostnames on same IP:port**
 
 ```bash
 # Test 1: Server1 via hostname on shared port 8082
 curl --resolve server1:8082:127.0.0.1 http://server1:8082/
-# Expected: Server1 content (blue theme, "Production Server")
+# Expected: Server1 content
 
 # Test 2: Server2 via hostname on shared port 8082
 curl --resolve server2:8082:127.0.0.1 http://server2:8082/
-# Expected: Server2 content (orange theme, "Development Server")
+# Expected: Server2 content
 
 # Test 3: Direct IP on port 8082 (should default to first server = server1)
 curl http://127.0.0.1:8082/
 # Expected: Server1 (fallback behavior for unknown hostnames)
 
-# Test 4: Server2 on its dedicated port
-curl http://127.0.0.1:8083/
-# Expected: Server2 content
-
-# Test 5: Test with arbitrary hostname (should fallback to first server on that port)
-curl --resolve test.com:8082:127.0.0.1 http://test.com:8082/
-# Expected: Server1 (fallback behavior)
-
-# Test 6: Verify servers distinguish between hostnames correctly
-curl -s --resolve server1:8082:127.0.0.1 http://server1:8082/ | grep "Server 1"
-curl -s --resolve server2:8082:127.0.0.1 http://server2:8082/ | grep "Server 2"
-
-# Test 7: Test with Host headers directly
+# Test 4: Test with Host headers directly
 curl -H "Host: server1" http://127.0.0.1:8082/
 curl -H "Host: server2" http://127.0.0.1:8082/
 ```
 
-**Virtual Host Configuration:**
-
-- **Port 8082** is shared between Server1 and Server2
-- **server1** hostname routes to Server1 (production config)
-- **server2** hostname routes to Server2 (development config)
-- **Unknown hostnames** fallback to first server configured for that port
-
-#### **Custom Error Pages with Fallback System**
-
-**Three-Tier Error Page System:**
-
-1. **Custom server pages** - `www/server1/errors/404.html`, `www/server2/errors/404.html`
-2. **Default static pages** - `static/errors/404.html` (fallback)
-3. **Hardcoded fallback** - Basic HTML if files don't exist
-
-**Example Configuration:**
-
-```json
-"error_pages": {
-  "404": "www/server1/errors/404.html",
-  "405": "www/server1/errors/405.html"
-}
-```
-
-**Test Error Page Fallback:**
+### **Client Body Limit Test**
 
 ```bash
-# Test custom error pages
-curl -i http://127.0.0.1:8080/nonexistent     # Server1 custom 404
-curl -i http://127.0.0.1:8083/nonexistent     # Server2 custom 404
+# Create test files
+head -c 2000000 /dev/zero | tr '\0' 'A' > large_payload.txt  # 2MB
+head -c 3000000 /dev/zero | tr '\0' 'A' > xlarge_payload.txt # 3MB
 
-# Test default fallback (for errors without custom pages)
-echo -e "INVALID REQUEST\r\n\r\n" | nc 127.0.0.1 8080 # Defult 400 Bad Request
-
-```
-
-#### **Client Body Limit Test**
-
-```bash
-# Create a large file
-  head -c 2000000 /dev/zero | tr '\0' 'A' > large_payload.txt
-
-# Test Server1 body limit (1MB = 1,048,576 bytes)
+# Test Server1 body limit (10MB = 10,485,760 bytes)
 curl -X POST -H "Content-Type: text/plain" \
     --data-binary @large_payload.txt \
     http://127.0.0.1:8080/
-# Should return 413 Payload Too Large
+# Should return 200 OK (within 10MB limit)
 
 # Test Server2 body limit (2MB = 2,097,152 bytes)
 curl -X POST -H "Content-Type: text/plain" \
-    --data-binary @large_payload.txt \
-  http://127.0.0.1:8083/
-# Should return 200 OK (within 2MB limit)
-
-# Create an EXTRA large file
-head -c 3000000 /dev/zero | tr '\0' 'A' > large_payload.txt
-
-curl -X POST -H "Content-Type: text/plain" \
-    --data-binary @large_payload.txt \
+    --data-binary @xlarge_payload.txt \
   http://127.0.0.1:8083/
 # Should return 413 Payload Too Large (exceeds 2MB limit)
 ```
 
-#### **Route Configuration**
-
-```json
-"routes": [
-  {
-    "path": "/api",
-    "methods": ["GET", "POST"],
-    "root": "api",
-    "index": "index.json" // Setup a default file in case the path is a directory
-  },
-  {
-    "path": "/upload",
-    "methods": ["POST"],
-    "root": "uploads"
-  }
-]
-```
-
-#### **Method Restrictions Test - Dual Server Comparison**
-
-**Server1 (Production) - Selective HTTP Method Support:**
+### **Method Restrictions Test**
 
 ```bash
-# Test allowed methods on Server1 root
+# Create test file for upload tests
+echo "test content" > test.txt
+
+# Test Server1 allowed methods (GET, POST, PUT, HEAD, OPTIONS on root)
 curl -i -X GET http://127.0.0.1:8080/        # ✅ Allowed
 curl -i -X POST http://127.0.0.1:8080/       # ✅ Allowed
 curl -i -X PUT http://127.0.0.1:8080/        # ✅ Allowed
 curl -i -X HEAD http://127.0.0.1:8080/       # ✅ Allowed
-curl -i -X DELETE http://127.0.0.1:8080/     # ❌ Should return 405 Method Not Allowed
 
-# Test Server1 upload route (POST, GET)
-# Create test file for upload
-echo "test content" > test.txt
+# Test Server1 upload route (POST only)
+curl -i -X POST -F "file=@test.txt" http://127.0.0.1:8080/upload   # ✅ 200 OK
+curl -i -X PUT http://127.0.0.1:8080/upload    # ❌ 405 Method Not Allowed
 
-# Test 1: Actual file upload (primary function)
-curl -i -X POST -F "file=@test.txt" http://127.0.0.1:8080/upload   # ✅ Should return 200 OK with upload success
-
-# Test 2: Empty POST (requires index.html in uploads directory for 200 OK)
-curl -i -X POST http://127.0.0.1:8080/upload   # ✅ 200 OK if index.html exists, ❌ 404 if not
-
-# Test 3: Method restrictions
-curl -i -X PUT http://127.0.0.1:8080/upload    # ❌ Should return 405 Method Not Allowed
-curl -i -X DELETE http://127.0.0.1:8080/upload # ❌ Should return 405 Method Not Allowed
-
-# Test Server1 files route (GET, DELETE allowed)
-curl -i -X GET http://127.0.0.1:8080/files     # ✅ Should return 200 OK (with directory listing)
-
-# Create a test file to delete
-echo "test file for deletion" > www/server1/test_delete.txt
-curl -i -X DELETE http://127.0.0.1:8080/files/test_delete.txt  # ✅ Should return 200 OK
-curl -i -X POST http://127.0.0.1:8080/files    # ❌ Should return 405 Method Not Allowed
-```
-
-**Server2 (Development) - More Restricted Methods:**
-
-```bash
-# Test allowed methods on Server2 root
-curl -i -X GET http://127.0.0.1:8083/        # ✅ Allowed
-curl -i -X POST http://127.0.0.1:8083/       # ✅ Allowed
-curl -i -X HEAD http://127.0.0.1:8083/       # ✅ Allowed
-curl -i -X PUT http://127.0.0.1:8083/        # ❌ Should return 405 Method Not Allowed
-curl -i -X DELETE http://127.0.0.1:8083/     # ❌ Should return 405 Method Not Allowed
+# Test Server1 files route (GET, DELETE)
+curl -i -X GET http://127.0.0.1:8080/files     # ✅ 200 OK
 
 # Test Server2 upload route (POST, PUT, GET)
-# Test 1: Actual file upload (use same test.txt from Server1 tests)
-curl -i -X POST -F "file=@test.txt" http://127.0.0.1:8083/upload # ✅ Should return 200 OK with upload success
+curl -i -X POST -F "file=@test.txt" http://127.0.0.1:8083/upload/ # ✅ 200 OK
+curl -i -X PUT -F "file=@test.txt" http://127.0.0.1:8083/upload/  # ✅ 200 OK
 
-# Test 2: Empty POST (requires index.html in uploads directory for 200 OK)
-curl -i -X POST http://127.0.0.1:8083/upload # ✅ 200 OK if index.html exists, ❌ 404 if not
-
-# Test 3: PUT method (Server2 allows PUT on upload route)
-curl -i -X PUT -F "file=@test.txt" http://127.0.0.1:8083/upload  # ✅ Should return 200 OK/201 Created
-
-# Test 4: Method restrictions
-curl -i -X DELETE http://127.0.0.1:8083/upload # ❌ Should return 405 Method Not Allowed
-
-# Test Server2 files route (GET, DELETE allowed - same as Server1)
-curl -i -X GET http://127.0.0.1:8083/files   # ✅ Should return 200 OK (with directory listing)
-
-# Create a test file to delete
-echo "test file for deletion" > www/server2/test_delete.txt
-curl -i -X DELETE http://127.0.0.1:8083/files/test_delete.txt # ✅ Should return 200 OK
-curl -i -X POST http://127.0.0.1:8083/files  # ❌ Should return 405 Method Not Allowed
+# Test DELETE functionality
+echo "test file for deletion" > www/server1/test_delete.txt
+curl -i -X DELETE http://127.0.0.1:8080/files/test_delete.txt  # ✅ 200 OK
 ```
 
-**Expected Results:**
-
-- Server1: Supports PUT on root, POST-only uploads, both servers have /files with GET/DELETE
-- Server2: No PUT on root, POST/PUT uploads, same /files behavior as Server1
-- Both servers: Custom 405 error pages with server-specific styling
-
-### **Methods and Cookies Testing - Dual Server Validation**
-
-#### **GET Requests - Both Servers**
-
-```bash
-# Server1 (Production)
-curl -i http://127.0.0.1:8080/
-# Expected: 200 OK with Server1 index.html (blue theme, authentication links)
-
-# Server2 (Development)
-curl -i http://127.0.0.1:8083/
-# Expected: 200 OK with Server2 index.html (orange theme, directory listing features)
-```
-
-#### **POST Requests - Server Differences**
+### **POST Requests and Body Handling**
 
 ```bash
 # Server1 POST test
 curl -i -X POST -d "test=data" http://127.0.0.1:8080/
 # Expected: 200 OK (allows POST)
 
-# Server2 POST test
+# Server2 POST test  
 curl -i -X POST -d "test=data" http://127.0.0.1:8083/
 # Expected: 200 OK (allows POST)
 
-# Create test files first
-echo "Small test content" > smallfile.txt
-head -c 800000 /dev/zero | tr '\0' 'A' > largefile.txt
-
 # Upload tests with different body limits
-curl -i -X POST -F "file=@smallfile.txt" http://127.0.0.1:8080/upload  # Server1: 1MB limit
-curl -i -X POST -F "file=@largefile.txt" http://127.0.0.1:8083/upload  # Server2: 2MB limit
+echo "Small test content" > smallfile.txt
+curl -i -X POST -F "file=@smallfile.txt" http://127.0.0.1:8080/upload  # Server1: 10MB limit
+curl -i -X POST -F "file=@smallfile.txt" http://127.0.0.1:8083/upload/ # Server2: 2MB limit
 ```
 
-#### **DELETE Requests - Permission Testing**
+### **Wrong Request Handling**
 
-```bash
-# Server1 restricts DELETE on root
-curl -i -X DELETE http://127.0.0.1:8080/
-# Expected: 405 Method Not Allowed (DELETE not in methods list)
-
-# Server2 restricts DELETE on root
-curl -i -X DELETE http://127.0.0.1:8083/
-# Expected: 405 Method Not Allowed with custom Server2 error page
-
-# Server2 allows DELETE on /files route (create file first)
-echo "test file for deletion" > www/server2/test_delete.txt
-curl -i -X DELETE http://127.0.0.1:8083/files/test_delete.txt
-# Expected: 200 OK with "File deleted" message
-```
-
-#### **Wrong Request Handling**
-
-**Q: Test a WRONG request, is the server still working properly?**
-
-**A:** Test server resilience with malformed requests:
+Test server resilience with malformed requests:
 
 ```bash
 # Test malformed HTTP requests on both servers
@@ -456,212 +1074,58 @@ curl -i http://127.0.0.1:8083/
 # Expected: Both servers respond normally (200 OK)
 ```
 
-#### **File Upload/Download Test - Cross-Server Validation**
+### **File Upload/Download Integrity Test**
 
-**Q: Upload some files to the server and get them back to test they were not corrupted**
-
-**A:** Test file upload/download integrity across servers:
-
-**Setup Test Files:**
+Upload files and verify they were not corrupted:
 
 ```bash
 # Create test files with different sizes and types
 echo "Small text file content for testing" > small_test.txt
 dd if=/dev/urandom of=binary_test.bin bs=1024 count=100  # 100KB binary
-head -c 800000 /dev/zero | tr '\0' 'A' > large_test.txt  # 800KB text (under Server1 1MB limit)
-head -c 1500000 /dev/zero | tr '\0' 'B' > xlarge_test.txt  # 1.5MB text (under Server2 2MB limit)
-```
 
-**Upload Tests:**
-
-```bash
-# Test Server1 upload (1MB limit, POST, GET)
+# Upload to servers
 curl -i -X POST -F "file=@small_test.txt" http://127.0.0.1:8080/upload
 curl -i -X POST -F "file=@binary_test.bin" http://127.0.0.1:8080/upload
-curl -i -X POST -F "file=@large_test.txt" http://127.0.0.1:8080/upload
-# Expected: All should succeed (under 1MB limit)
 
-# Test Server2 upload (2MB limit, POST/PUT/GET)
-curl -i -X POST -F "file=@xlarge_test.txt" http://127.0.0.1:8083/upload
-curl -i -X PUT -F "file=@xlarge_test.txt" http://127.0.0.1:8083/upload
-# Expected: Both should work (under 2MB limit)
-
-# Test size limit enforcement
-head -c 3000000 /dev/zero | tr '\0' 'C' > oversized.txt  # 3MB file
-curl -i -X POST -F "file=@oversized.txt" http://127.0.0.1:8080/upload
-# Expected: 413 Payload Too Large (exceeds Server1 1MB limit)
-
-curl -i -X POST -F "file=@oversized.txt" http://127.0.0.1:8083/upload
-# Expected: 413 Payload Too Large (exceeds Server2 2MB limit)
-```
-
-**File Integrity Verification:**
-
-```bash
-# Download and verify integrity for different file types
-curl -o downloaded_small.txt http://127.0.0.1:8080/upload/small_test.txt
-curl -o downloaded_binary.bin http://127.0.0.1:8080/upload/binary_test.bin
-curl -o downloaded_large.txt http://127.0.0.1:8083/upload/xlarge_test.txt
+# Download and verify integrity
+curl -o downloaded_small.txt http://127.0.0.1:8080/uploads/small_test.txt
+curl -o downloaded_binary.bin http://127.0.0.1:8080/uploads/binary_test.bin
 
 # Compare checksums to verify no corruption
 md5sum small_test.txt downloaded_small.txt
 md5sum binary_test.bin downloaded_binary.bin
-md5sum xlarge_test.txt downloaded_large.txt
 # Expected: All checksums should match exactly
 
-# Alternative comparison method
+# Binary comparison (should produce no output if identical)
 diff small_test.txt downloaded_small.txt
 diff binary_test.bin downloaded_binary.bin
-diff xlarge_test.txt downloaded_large.txt
 # Expected: No differences found
 ```
 
-**Binary File Upload Test (Image Validation):**
+### **Directory Listing**
+
+**Server1:** Directory listing disabled (production security)  
+**Server2:** Directory listing enabled on root and /files routes
 
 ```bash
-# Test image file upload and download integrity
-# Upload the test image to both servers
-curl -X POST -F "file=@Testing_Image.jpg" http://127.0.0.1:8080/upload
-curl -X POST -F "file=@Testing_Image.jpg" http://127.0.0.1:8083/upload
+# Test Server1 (listing disabled)
+curl -i http://127.0.0.1:8080/files/
+# Expected: 403 Forbidden or index.html if present
 
-# Download the uploaded images
-curl -o downloaded_image_server1.jpg http://127.0.0.1:8080/upload/Testing_Image.jpg
-curl -o downloaded_image_server2.jpg http://127.0.0.1:8083/upload/Testing_Image.jpg
-
-# Verify file sizes match exactly (no extra bytes)
-ls -l Testing_Image.jpg downloaded_image_server1.jpg downloaded_image_server2.jpg
-# Expected: All three files should have identical byte counts
-
-# Verify checksums match exactly (no corruption)
-md5sum Testing_Image.jpg downloaded_image_server1.jpg downloaded_image_server2.jpg
-# Expected: All three checksums should be identical
-
-# Binary comparison (should be silent if identical)
-diff Testing_Image.jpg downloaded_image_server1.jpg
-diff Testing_Image.jpg downloaded_image_server2.jpg
-# Expected: No output (files are identical)
-
-# Cleanup downloaded test images
-rm downloaded_image_server1.jpg downloaded_image_server2.jpg
-```
-
-#### **Sessions and Cookies System**
-
-**Implementation:** Complete authentication system in `src/auth/mod.rs`
-**Note:** Authentication works on both servers but is primarily tested on Server1
-
-```bash
-# 1. Get login form (Server1 - has auth links in homepage)
-curl -i http://127.0.0.1:8080/login
-
-# 2. Login and extract cookie automatically
-COOKIE=$(curl -i -X POST -d "username=admin&password=password123" \
-  http://127.0.0.1:8080/login | \
-  grep -i "set-cookie:" | \
-  sed 's/.*set-cookie: *\([^;]*\).*/\1/')
-
-# 3. Verify cookie was extracted
-echo "Extracted cookie: $COOKIE"
-
-# 4. Access protected routes using extracted cookie
-curl -i -H "Cookie: $COOKIE" http://127.0.0.1:8080/secret
-curl -i -H "Cookie: $COOKIE" http://127.0.0.1:8080/protected/dashboard
-curl -i -H "Cookie: $COOKIE" http://127.0.0.1:8080/protected/admin
-
-# 5. Test session expiration (30 seconds)
-sleep 35
-curl -i -H "Cookie: $COOKIE" http://127.0.0.1:8080/secret
-# Expected: 401 Unauthorized with session expired page and cleared cookie
-
-# 6. Test authentication on Server2 (should work identically)
-curl -i -H "Cookie: $COOKIE" http://127.0.0.1:8083/secret
-```
-
-### **Browser Interaction Testing - Dual Server Validation**
-
-#### **Browser Compatibility Check - Both Servers**
-
-1. **Server1 (Production) Testing:**
-
-   - Navigate to `http://127.0.0.1:8080`
-   - Expected: Blue-themed page with authentication links
-   - Check Network tab for HTTP/1.1, proper headers, keep-alive
-
-2. **Server2 (Development) Testing:**
-
-   - Navigate to `http://127.0.0.1:8083` (or 8084)
-   - Expected: Orange-themed page with directory listing features
-   - Check Network tab for same protocol compliance
-
-3. **Cross-Server Header Validation:**
-   - Both should serve correct Content-Type headers
-   - Both should handle Connection: keep-alive
-   - No CORS errors on either server
-
-#### **Wrong URL Handling - Custom Error Pages**
-
-```bash
-# Test custom 404 pages
-curl -i http://127.0.0.1:8080/nonexistent  # Server1 blue-themed 404
-curl -i http://127.0.0.1:8083/nonexistent  # Server2 orange-themed 404
-
-# Verify error page content differs between servers
-curl -s http://127.0.0.1:8080/nonexistent | grep "Server 1"  # Should find match
-curl -s http://127.0.0.1:8083/nonexistent | grep "Server 2"  # Should find match
-```
-
-#### **Directory Listing - Server Comparison**
-
-**Server1:** Directory listing disabled (production security)
-**Server2:** Directory listing enabled on root and /files routes, follows nginx-like behavior (index file precedence)
-
-**Test Cases:**
-
-```bash
-# Test 1: Directory listing disabled (Server1)
-curl -i http://127.0.0.1:8080/
-# Expected: index.html content (directory listing disabled)
-
-# Test 2: nginx-like behavior demonstration (Server2)
-# 2a: Index file precedence
+# Test Server2 (listing enabled)
 curl -i http://127.0.0.1:8083/files/
-# Expected: index.html content (index file takes precedence)
-
-# 2b: Directory listing fallback
-rm www/server2/index.html
-curl -i http://127.0.0.1:8083/files/
-# Expected: HTML directory listing with file/folder table
+# Expected: HTML directory listing with files/folders table
 ```
 
 **Directory Listing Features:**
+- ✅ Sorted display (directories first, then files alphabetically)
+- ✅ Parent navigation (".." link)
+- ✅ File information (name, type, size, last modified)
+- ✅ Security (hidden files not shown)
 
-- ✅ **Sorted display** - Directories first, then files (alphabetical)
-- ✅ **Parent navigation** - ".." link to go up one level
-- ✅ **File information** - Name, type, size, last modified
-- ✅ **Responsive design** - Clean HTML table with CSS styling
-- ✅ **Security** - Hidden files (starting with .) are not shown
-- ✅ **Professional look** - Similar to Apache/Nginx directory listings
+### **URL Redirections**
 
-#### **URL Redirections**
-
-**Q: Try a redirected URL, is it handled properly?**
-
-**A:** Test HTTP redirect functionality with the configured routes:
-
-```json
-{
-  "path": "/old-page",
-  "methods": ["GET"],
-  "redirect": "/"
-},
-{
-  "path": "/admin",
-  "methods": ["GET"],
-  "redirect": "/secret"
-}
-```
-
-**Test Commands:**
+Test HTTP redirect functionality:
 
 ```bash
 # Test redirect to homepage
@@ -670,33 +1134,19 @@ curl -i http://127.0.0.1:8080/old-page
 
 # Test redirect following
 curl -L http://127.0.0.1:8080/old-page
-# Expected: Final response shows Server 1 homepage
+# Expected: Final response shows homepage
 
 # Test redirect to protected route
 curl -i http://127.0.0.1:8080/admin
 # Expected: HTTP/1.1 302 Found with Location: /secret
-
-# Browser test (automatic redirect)
-# Navigate to: http://127.0.0.1:8080/old-page
-# Result: Browser automatically redirects to homepage
 ```
 
-#### **CGI Testing (Chunked and Unchunked)**
+### **CGI Testing (Chunked and Unchunked)**
 
-**Q: Check the implemented CGI, does it work properly with chunked and unchunked data?**
-
-**A:** Test CGI script execution with different data encoding:
-
-**CGI Configuration:**
-
-- **Server1**: CGI enabled at `/cgi-bin` route
-- **CGI Extension**: `.py` files executed with configured interpreter
-- **Configured Path**: `"cgi_path": "python3"` (uses configuration setting)
-
-**Test Commands:**
+Test CGI script execution with different data encoding:
 
 ```bash
-# Test CGI with regular unchunked data
+# Test CGI with GET request (unchunked)
 curl -i http://127.0.0.1:8080/cgi-bin/hello.py
 # Expected: 200 OK with CGI script output
 
@@ -705,236 +1155,126 @@ curl -i -X POST -d "name=test&value=123" \
   -H "Content-Type: application/x-www-form-urlencoded" \
   http://127.0.0.1:8080/cgi-bin/hello.py
 
-# Test CGI with chunked encoding (proper HTTP/1.1 chunked transfer)
-# Server automatically decodes: "5\r\nhello\r\n0\r\n\r\n" → "hello" for CGI
-# Method 1: Using netcat to send real chunked data
+# Test CGI with chunked encoding (server decodes automatically)
 printf "POST /cgi-bin/hello.py HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n" | nc 127.0.0.1 8080
-# Expected: CGI receives "hello" (5 bytes), not the chunk format
+# Expected: CGI receives "hello" (5 bytes decoded from chunk format)
 
-# Method 2: Using curl with proper chunked format (if available)
-echo -ne "5\r\nhello\r\n0\r\n\r\n" | curl -X POST -H "Transfer-Encoding: chunked" \
-  -H "Content-Type: text/plain" --data-binary @- \
+# Test CGI with Content-Length
+curl -i -X POST -H "Content-Length: 10" -d "test data!" \
   http://127.0.0.1:8080/cgi-bin/hello.py
-
-# Test CGI with Content-Length (normal case)
-curl -i -H "Content-Length: 10" \
-  -d "test data!" \
-  http://127.0.0.1:8080/cgi-bin/hello.py
-# Expected: CGI receives exactly "test data!" (10 bytes)
-
-# Test Content-Length validation - excess data (security test)
-curl -i -H "Content-Length: 5" \
-  -d "this is much longer than 5 bytes" \
-  http://127.0.0.1:8080/cgi-bin/hello.py
-# Expected: CGI receives only "this " (5 bytes), excess data truncated
-
-# Test Content-Length validation - insufficient data (integrity test)
-curl -i -H "Content-Length: 100" \
-  -d "short" \
-  http://127.0.0.1:8080/cgi-bin/hello.py
-# Expected: Connection timeout/error - server waits for remaining bytes
+# Expected: CGI receives exactly 10 bytes
 ```
 
-### **Port Issues Testing - Comprehensive Audit Coverage**
+---
 
-#### **Q: Configure multiple ports and websites and ensure it is working as expected**
+## Port Configuration Testing
 
-**A:** Our dual-server configuration demonstrates multiple ports per server:
+### **Multiple Ports Per Server**
 
 ```bash
-# Current configuration uses:
-# Server1: ports [8080, 8081, 8082]
-# Server2: ports [8082, 8083, 8084]
-
-# Test all Server1 ports work
+# Test all Server1 ports (8080, 8081, 8082)
 curl -i http://127.0.0.1:8080/  # Primary port
 curl -i http://127.0.0.1:8081/  # Secondary port
-curl -i http://127.0.0.1:8082/  # Shared port with hostname routing
+curl -i http://127.0.0.1:8082/  # Shared port
 
-# Test all Server2 ports work
-curl -i http://127.0.0.1:8083/  # Server2 primary port
-curl -i http://127.0.0.1:8084/  # Server2 secondary port
-curl -i http://127.0.0.1:8082/  # Shared port with hostname routing
+# Test all Server2 ports (8082, 8083, 8084)
+curl -i http://127.0.0.1:8083/  # Server2 primary
+curl -i http://127.0.0.1:8084/  # Server2 secondary
+curl -i http://127.0.0.1:8082/  # Shared port
 ```
 
-#### **Q: Configure the same port multiple times. The server should find the error**
+### **Duplicate Port Detection**
 
-**A:** **What we mean to check is how your server handles configuration errors or conflicts. If you configure the same port multiple times within your server's configuration file for the same or different servers, the expectation is that your server should catch this error and handle it appropriately. It's about ensuring that your server can identify the misconfigurations.**
+Test how server handles duplicate ports within same server:
 
 ```bash
-# Test duplicate port detection within same server
-cat > duplicate_port_config.json << EOF
+# Create test config with duplicate ports
+cat > duplicate_port_config.json << 'EOF'
 {
   "servers": [
     {
       "host": "127.0.0.1",
       "ports": [8080, 8080, 8080, 8081],
       "server_name": "duplicate-test",
-      "routes": [{"path": "/", "methods": ["GET"], "root": "www"}]
+      "routes": [{"path": "/", "methods": ["GET"], "root": "www/server1"}]
     }
   ]
 }
 EOF
 
 cargo run --bin server duplicate_port_config.json
-# Expected: Server should detect duplicate ports and handle gracefully
-# Should either auto-resolve or show error message about configuration conflict
-
-# Test cross-server port conflicts
-cat > conflict_config.json << EOF
-{
-  "servers": [
-    {
-      "host": "127.0.0.1",
-      "ports": [8080, 8081],
-      "server_name": "server1",
-      "routes": [{"path": "/", "methods": ["GET"], "root": "www/server1"}]
-    },
-    {
-      "host": "127.0.0.1",
-      "ports": [8080, 8082],
-      "server_name": "server2",
-      "routes": [{"path": "/", "methods": ["GET"], "root": "www/server2"}]
-    }
-  ]
-}
-EOF
-
-cargo run --bin server conflict_config.json
-# Expected: Server should identify port 8080 conflict and handle appropriately
-# Should show warning/error about port already in use
+# Expected: Warning about duplicate ports, auto-deduplication
 ```
 
-#### **Q: Configure multiple servers at the same time with different configurations but with common ports. Ask why the server should work if one of the configurations isn't working**
+### **Cross-Server Port Conflicts**
 
-**A:** **This aims to validate your server's configuration handling. You'll configure multiple servers simultaneously, each with different configurations but with shared ports. If one of these configurations isn't valid or encounters an issue, your server should continue to function for the other configurations without being entirely disrupted. The purpose is to ensure that an error in one server's configuration doesn't bring down the entire server if other configurations are correctly set up.**
-
-**Current Setup Demonstrates This:**
+Test behavior with shared ports and virtual hosting:
 
 ```bash
-# Our current config has shared port 8082 between servers
-# Server1: Production config, ports [8080, 8081, 8082]
-# Server2: Development config, ports [8082, 8083, 8084]
-
-# Test behavior with one server having invalid configuration and shared port
-cat > mixed_validity_config.json << EOF
-{
-  "servers": [
-    {
-      "host": "127.0.0.1",
-      "ports": [8080, 8081],
-      "server_name": "good-server",
-      "routes": [{"path": "/", "methods": ["GET"], "root": "www/server1"}]
-    },
-    {
-      "host": "127.0.0.1",
-      "ports": [8080, 80, 443, 22],
-      "server_name": "problematic-server",
-      "routes": [{"path": "/", "methods": ["GET"], "root": "nonexistent-directory"}]
-    }
-  ]
-}
-EOF
-
-# Run server - good server should continue working despite problems with second server
-cargo run --bin server mixed_validity_config.json
-
-# Expected output:
-# ⚠️  Port Conflict Detected: 127.0.0.1:8080 is configured for multiple servers: [good-server, problematic-server]
-#    This will be resolved using virtual hosting based on hostname.
-#    Ensure different server_name values are configured for proper routing.
-# Warning: Route '/' configured with root directory 'nonexistent-directory' that doesn't exist
-# ✅ Listening on 127.0.0.1:8080
-# ✅ Listening on 127.0.0.1:8081
-# ❌ Failed to bind 127.0.0.1:80 (permission denied)
-# ❌ Failed to bind 127.0.0.1:443 (permission denied)
-# ❌ Failed to bind 127.0.0.1:22 (already in use by external process)
-
-# Test that functional server still works despite port binding failures
-curl -i http://127.0.0.1:8080/  # Should work (shared port - virtual hosting)
-curl -i http://127.0.0.1:8081/  # Should work (good server exclusive)
+# Current config demonstrates shared port 8082
+# Server1: [8080, 8081, 8082]
+# Server2: [8082, 8083, 8084]
 
 # Test virtual hosting on shared port
-curl -H "Host: good-server" http://127.0.0.1:8080/        # Should serve www/server1 (200 OK)
-curl -H "Host: problematic-server" http://127.0.0.1:8080/ # Should return 500 (directory doesn't exist)
+curl -H "Host: server1" http://127.0.0.1:8082/  # Routes to Server1
+curl -H "Host: server2" http://127.0.0.1:8082/  # Routes to Server2
 
-# Server should handle port conflicts and configuration errors gracefully
-# without crashing the entire application
+# Expected: Server handles shared ports with virtual hosting
+# Warnings issued but server continues operating
 ```
+
+### **Configuration Resilience**
+
+Test server behavior when one configuration has issues:
 
 **Why the server should work if one configuration isn't working:**
+1. **Fault Isolation** - Each server configuration is independent
+2. **Graceful Degradation** - System continues with valid configurations
+3. **Error Reporting** - Issues logged but don't crash entire system
+4. **High Availability** - Production systems handle partial failures
 
-1. **Fault Isolation**: Each server configuration should be independent
-2. **Graceful Degradation**: System continues with valid configurations
-3. **Error Reporting**: Issues are logged but don't crash entire system
-4. **High Availability**: Production systems need to handle partial failures
-5. **Configuration Validation**: Server identifies and isolates bad configs
+---
 
+## Siege & Stress Testing
 
-### **Siege & Stress Testing**
-
-#### **Prerequisites**
+### **Prerequisites**
 
 ```bash
-# Install siege (Ubuntu/Debian)
-sudo apt-get install siege
-
-# Install siege (macOS)
-brew install siege
-
-# Install siege (Windows WSL)
-sudo apt-get install siege
+# Install siege
+# Ubuntu/Debian: sudo apt-get install siege
+# macOS: brew install siege
+# Windows WSL: sudo apt-get install siege
 ```
 
-#### **Basic Availability Test (99.5% requirement) - Dual Server**
-
-**Q: Use siege with a GET method on an empty page, availability should be at least 99.5% with the command siege -b [IP]:[PORT]**
-
-**A:** Test server availability under siege load:
+### **99.5% Availability Test**
 
 ```bash
-# Start dual-server configuration 
+# Start server
 cargo run --bin server 
 
-# Create minimal test pages (empty/simple for performance testing)
-echo "" > www/server1/empty.html
-echo "" > www/server2/empty.html
+# Create test page
 echo "<html><body>Test</body></html>" > www/server1/test.html
-echo "<html><body>Test</body></html>" > www/server2/test.html
 
-# EXACT AUDIT COMMAND: siege -b [IP]:[PORT] on empty page
-siege -b 127.0.0.1:8080/empty.html
+# Run siege test (EXACT AUDIT COMMAND)
+siege -b 127.0.0.1:8080/test.html
 # Expected: Availability >= 99.50%
 
-siege -b 127.0.0.1:8083/empty.html
-# Expected: Availability >= 99.50%
+# With time limit
+siege -b -t30s http://127.0.0.1:8080/test.html
+```
 
-# Additional comprehensive tests
-siege -b -t30s http://127.0.0.1:8080/test.html  # Server1 with time limit
-siege -b -t30s http://127.0.0.1:8083/test.html  # Server2 with time limit
-
-# Both servers should show in results:
-# Transactions: [number] hits
-# Availability: 99.50% or higher
-# Elapsed time: [time] secs
-# Response time: [time] secs
-
-#### **Memory Leak Detection**
-
-**Q: Check if there is no memory leak (you could use some tools like top)**
-
-**A:** Verify stable memory usage during extended operation:
-
-**Method 1: Using top/htop**
+### **Memory Leak Detection**
 
 ```bash
 # Terminal 1: Start server
 cargo run --bin server &
 
-# Terminal 2: Monitor memory
+# Terminal 2: Monitor memory (Linux/macOS)
 top -p $(pgrep server)
-# Or use htop for better visualization
-htop -p $(pgrep server)
+# Or use htop: htop -p $(pgrep server)
+
+# Terminal 2: Monitor memory (Windows PowerShell)
+while ($true) { Get-Process server -ErrorAction SilentlyContinue | Select-Object CPU, WS; Start-Sleep -Seconds 1 }
 
 # Terminal 3: Run stress test
 siege -b -t300s http://127.0.0.1:8080/
@@ -942,43 +1282,27 @@ siege -b -t300s http://127.0.0.1:8080/
 # Monitor: Memory usage should stabilize, not continuously grow
 ```
 
-
-#### **Hanging Connection Detection**
-
-**Q: Check if there is no hanging connection**
-
-**A:** Monitor connection cleanup and verify no connections remain stuck:
+### **Hanging Connection Detection**
 
 ```bash
-# Install netstat if needed
-sudo apt install net-tools
-
-# Monitor active connections during and after stress test
-# This command breaks down as:
-# netstat -an = Show all network connections with addresses as numbers
-# grep :808 = Filter for connections on ports 8080, 8081, 8082, etc.
-# grep ESTABLISHED = Filter for active established connections only
-# wc -l = Count the number of lines (connections)
+# Check baseline connections (should be 0)
 netstat -an | grep :808 | grep ESTABLISHED | wc -l
 
-# Step 1: Check baseline (should be 0)
-netstat -an | grep :808 | grep ESTABLISHED | wc -l
-# Expected: 0
-
-# Step 2: Run siege test
+# Run stress test
 siege -b -t10s http://127.0.0.1:8080/
 
-# Step 3: Check immediately after test (may show active connections)
+# Check immediately after (may show some connections)
 netstat -an | grep :808 | grep ESTABLISHED | wc -l
-# Expected: Some number (e.g., 50) - this is normal during cleanup
 
-# Step 4: Wait and check again (should return to baseline)
+# Wait and check again (should return to 0)
 sleep 30
 netstat -an | grep :808 | grep ESTABLISHED | wc -l
-# Expected: 0 (proves no hanging connections)
 
-# ✅ PASS: 0 → [high number] → 0 (proper cleanup)
-# ❌ FAIL: [high number] stays high (hanging connections)
+# Windows PowerShell:
+netstat -ano | findstr 8080 | findstr ESTABLISHED
+
+# ✅ PASS: 0 → [number] → 0 (proper cleanup)
+# ❌ FAIL: [number] stays high (hanging connections)
 ```
 
 
@@ -1100,7 +1424,7 @@ src/
 - ✅ **Dual-Server Configuration:** Server1 (production) + Server2 (development)
 - ✅ **Multi-Port Support:** Each server supports multiple ports with conflict resolution
 - ✅ **Custom Error Pages:** Three-tier fallback system (custom → static → hardcoded)
-- ✅ **Body Size Limits:** Different limits per server (1MB vs 2MB)
+- ✅ **Body Size Limits:** Different limits per server (10MB vs 2MB)
 - ✅ **Route Configuration:** Per-server route definitions with method restrictions
 - ✅ **Configuration Validation:** Startup warnings for missing directories/files
 

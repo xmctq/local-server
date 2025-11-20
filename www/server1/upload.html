@@ -282,7 +282,7 @@
             </div>
             <h1>File Upload Center</h1>
             <p style="color: var(--text-muted);">
-                Upload files to the production server (1MB limit)
+                Upload files to the production server (10MB limit)
             </p>
         </div>
 
@@ -291,7 +291,7 @@
                 <div class="upload-area" id="uploadArea">
                     <div class="upload-icon">📁</div>
                     <div class="upload-text">Drop files here or click to select</div>
-                    <div class="upload-subtitle">Supports all file types up to 1MB</div>
+                    <div class="upload-subtitle">Supports all file types up to 10MB</div>
                     <input type="file" id="fileInput" name="file" class="file-input" multiple>
                     <button type="button" class="file-select-btn" onclick="document.getElementById('fileInput').click()">
                         📎 Choose Files
@@ -300,9 +300,9 @@
             </form>
 
             <div class="upload-limits">
-                <h4>Upload Limits</h4>
+                <h4>⚠️ Upload Limits</h4>
                 <ul>
-                    <li>Maximum file size: 1MB per file</li>
+                    <li>Maximum file size: 10MB per file</li>
                     <li>Allowed methods: POST</li>
                     <li>All file types supported</li>
                     <li>Files uploaded to: /upload directory</li>
@@ -338,7 +338,7 @@
         const uploadResults = document.getElementById('uploadResults');
         
         let selectedFiles = [];
-        const maxSize = 1024 * 1024; // 1MB
+        const maxSize = 10 * 1024 * 1024; // 10MB
 
         // Drag and drop functionality
         uploadArea.addEventListener('dragover', (e) => {
@@ -451,7 +451,7 @@
                 const file = selectedFiles[i];
                 
                 if (file.size > maxSize) {
-                    addResult(`❌ ${file.name}: File too large (${(file.size/1024/1024).toFixed(2)}MB > 1MB)`, 'error');
+                    addResult(`❌ ${file.name}: File too large (${(file.size/1024/1024).toFixed(2)}MB > 10MB)`, 'error');
                     continue;
                 }
 

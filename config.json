@@ -54,7 +54,7 @@
         {
           "path": "/auth/login",
           "methods": ["GET", "POST"],
-          "root": "cgi-bin",
+          "root": "www/server1/cgi-bin",
           "cgi_extension": "py",
           "cgi_path": "python",
           "index": "login.py"
@@ -62,7 +62,7 @@
         {
           "path": "/auth/logout",
           "methods": ["GET", "POST"],
-          "root": "cgi-bin",
+          "root": "www/server1/cgi-bin",
           "cgi_extension": "py",
           "cgi_path": "python",
           "index": "logout.py"
