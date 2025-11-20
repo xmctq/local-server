@@ -262,7 +262,9 @@ impl VirtualHostManager {
             let max_body_size = server_config.client_max_body_size;
 
             match connection.try_read_with_limit(max_body_size) {
-                Ok(Some(http_request)) => Some((Ok(http_request), connection.addr)), // Complete request parsed
+                Ok(Some(http_request)) => {
+                    Some((Ok(http_request), connection.addr)) // Complete request parsed
+                }
                 Ok(None) => {
                     // Partial request - reregister to ensure we get notified for more data
                     // This is critical for edge-triggered event systems (epoll/IOCP)
@@ -374,13 +376,20 @@ impl VirtualHostManager {
                 }
             };
 
-            // Set correct Connection header
-            if will_close {
-                response.headers.insert("Connection".into(), "close".into());
-            } else {
-                response
-                    .headers
-                    .insert("Connection".into(), "keep-alive".into()); // ← HTTP/1.1
+            // Set correct Connection header (only if not already set by response)
+            let response_wants_close = response.headers.get("connection")
+                .map(|v| v.to_lowercase() == "close")
+                .unwrap_or(false);
+            
+            let final_will_close = will_close || response_wants_close;
+            
+            if response.headers.get("connection").is_none() {
+                // Response didn't specify Connection header, set based on our logic
+                if final_will_close {
+                    response.headers.insert("Connection".into(), "close".into());
+                } else {
+                    response.headers.insert("Connection".into(), "keep-alive".into());
+                }
             }
 
             // Queue response for sending (non-blocking write)
@@ -389,8 +398,8 @@ impl VirtualHostManager {
                 let response_bytes = response.to_bytes();
                 connection.queue_response(&response_bytes);
                 
-                // Mark for close if needed
-                connection.close_after_write = will_close;
+                // Mark for close if needed (respect response's Connection header)
+                connection.close_after_write = final_will_close;
                 
                 // Reregister socket to monitor for WRITABLE events
                 // Now poll will notify us when socket is ready to write
