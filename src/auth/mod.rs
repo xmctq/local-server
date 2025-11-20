@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
+use std::fs;
 use crate::http::{HttpRequest, HttpResponse};
 
 /// Authentication result
@@ -44,7 +45,32 @@ impl AuthManager {
     }
 
     /// Check if request is authorized and handle expired sessions
+    /// Load sessions from sessions.json file (created by CGI login script)
+    fn load_sessions_from_file(&mut self) {
+        if let Ok(content) = fs::read_to_string("sessions.json") {
+            if let Ok(json_sessions) = serde_json::from_str::<HashMap<String, serde_json::Value>>(&content) {
+                for (session_id, session_data) in json_sessions {
+                    if let (Some(username), Some(created_at)) = (
+                        session_data.get("username").and_then(|v| v.as_str()),
+                        session_data.get("created_at").and_then(|v| v.as_f64())
+                    ) {
+                        // Session expires after 1 hour (3600 seconds)
+                        let expires_at = created_at as u64 + 3600;
+                        self.sessions.insert(session_id, Session {
+                            username: username.to_string(),
+                            created_at: created_at as u64,
+                            expires_at,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
     pub fn check_authorization(&mut self, request: &HttpRequest) -> AuthResult {
+        // Load sessions from file before checking (sync with CGI-created sessions)
+        self.load_sessions_from_file();
+        
         let cookies = request.cookies();
         
         if let Some(token) = cookies.get("auth_token") {

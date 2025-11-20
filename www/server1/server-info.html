@@ -275,7 +275,7 @@
                     </tr>
                     <tr>
                         <td><code>/</code></td>
-                        <td>GET, POST, PUT, DELETE, HEAD, OPTIONS</td>
+                        <td>GET, POST, PUT, HEAD, OPTIONS</td>
                         <td>Main website root</td>
                     </tr>
                     <tr>
@@ -284,49 +284,68 @@
                         <td>File upload handling</td>
                     </tr>
                     <tr>
+                        <td><code>/uploads/</code></td>
+                        <td>GET, DELETE</td>
+                        <td>File management</td>
+                    </tr>
+                    <tr>
                         <td><code>/cgi-bin</code></td>
                         <td>GET, POST</td>
                         <td>CGI script execution</td>
                     </tr>
                     <tr>
                         <td><code>/login</code></td>
+                        <td>GET</td>
+                        <td>Login form</td>
+                    </tr>
+                    <tr>
+                        <td><code>/auth/login</code></td>
                         <td>GET, POST</td>
-                        <td>Authentication system</td>
+                        <td>Login processing (CGI)</td>
+                    </tr>
+                    <tr>
+                        <td><code>/auth/logout</code></td>
+                        <td>GET, POST</td>
+                        <td>Logout processing (CGI)</td>
+                    </tr>
+                    <tr>
+                        <td><code>/secret</code></td>
+                        <td>GET</td>
+                        <td>Protected page (auth required)</td>
+                    </tr>
+                    <tr>
+                        <td><code>/protected/</code></td>
+                        <td>GET</td>
+                        <td>Protected area (auth required)</td>
                     </tr>
                 </table>
             </div>
         </div>
 
         <div class="config-section">
-            <h3 style="color: var(--primary-color); margin-bottom: 15px;">Current Configuration</h3>
+            <h3 style="color: var(--primary-color); margin-bottom: 15px;">Key Configuration</h3>
             <div class="config-code">{
+  "server_name": "server1",
   "host": "127.0.0.1",
   "ports": [8080, 8081, 8082],
-  "server_name": "server1",
   "client_max_body_size": 10485760,
-  "error_pages": {
-    "404": "www/server1/errors/404.html",
-    "405": "www/server1/errors/405.html"
+  
+  "features": {
+    "virtual_hosting": true,
+    "authentication": true,
+    "cgi_support": true,
+    "file_uploads": true,
+    "custom_errors": true,
+    "directory_listing": false,
+    "keep_alive": true
   },
-  "routes": [
-    {
-      "path": "/",
-      "methods": ["GET", "POST", "PUT", "DELETE", "HEAD", "OPTIONS"],
-      "root": "www/server1"
-    },
-    {
-      "path": "/upload",
-      "methods": ["POST"],
-      "root": "www/server1/uploads"
-    },
-    {
-      "path": "/cgi-bin",
-      "methods": ["GET", "POST"],
-      "root": "cgi-bin",
-      "cgi_extension": "py",
-      "cgi_path": "python"
-    }
-  ]
+  
+  "security": {
+    "requires_auth_routes": ["/secret", "/protected/"],
+    "max_body_size": "10MB",
+    "path_traversal_protection": true,
+    "session_timeout": "3600s"
+  }
 }</div>
         </div>
 

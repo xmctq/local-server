@@ -95,7 +95,8 @@
           "path": "/protected/",
           "methods": ["GET"],
           "root": "www/server1/protected",
-          "requires_auth": true
+          "requires_auth": true,
+          "index": "index.html"
         },
         {
           "path": "/logout",
@@ -116,8 +117,14 @@
       "routes": [
         {
           "path": "/upload/",
-          "methods": ["POST", "PUT", "GET"],
-          "root": "www/server2/uploads"
+          "methods": ["POST", "PUT"],
+          "upload_dir": "www/server2/uploads"
+        },
+        {
+          "path": "/uploads/",
+          "methods": ["GET", "DELETE"],
+          "root": "www/server2/uploads",
+          "directory_listing": true
         },
         {
           "path": "/",

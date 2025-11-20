@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Server Information - Server 2</title>
+    <style>
+        :root {
+            --primary-color: #e74c3c;
+            --secondary-color: #c0392b;
+            --success-color: #27ae60;
+            --light-bg: #fdf2e9;
+            --border-color: #f5b7b1;
+            --text-muted: #666;
+        }
+
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: Arial, sans-serif;
+            background: #fff8f0;
+            min-height: 100vh;
+            color: #333;
+        }
+
+        .container {
+            max-width: 1000px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+
+        .header {
+            background: white;
+            border: 3px solid var(--border-color);
+            padding: 30px;
+            margin-bottom: 30px;
+            text-align: center;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+
+        .nav-buttons {
+            margin-bottom: 20px;
+            display: flex;
+            gap: 15px;
+            justify-content: center;
+            flex-wrap: wrap;
+        }
+
+        .btn {
+            padding: 12px 24px;
+            border: 2px solid var(--border-color);
+            cursor: pointer;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            font-weight: 500;
+            transition: all 0.3s ease;
+            font-size: 0.95rem;
+            background: white;
+            color: var(--primary-color);
+        }
+
+        .btn-secondary {
+            background: var(--primary-color);
+            color: white;
+            border-color: var(--secondary-color);
+        }
+
+        .btn-secondary:hover {
+            background: var(--secondary-color);
+            transform: translateY(-1px);
+        }
+
+        .info-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 25px;
+            margin-bottom: 30px;
+        }
+
+        .info-card {
+            background: white;
+            border: 2px solid var(--border-color);
+            padding: 25px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+
+        .info-card h3 {
+            color: var(--primary-color);
+            margin-bottom: 15px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .info-table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        .info-table th,
+        .info-table td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .info-table th {
+            background: var(--light-bg);
+            color: var(--primary-color);
+            font-weight: 600;
+        }
+
+        .status-online {
+            color: var(--success-color);
+            font-weight: bold;
+        }
+
+        .feature-list {
+            list-style: none;
+            padding: 0;
+        }
+
+        .feature-list li {
+            padding: 8px 0;
+            border-bottom: 1px solid #fdf2e9;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .feature-list li:last-child {
+            border-bottom: none;
+        }
+
+        .config-section {
+            background: white;
+            border: 2px solid var(--border-color);
+            padding: 25px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+            margin-bottom: 30px;
+        }
+
+        .config-code {
+            background: #fdf2e9;
+            border: 1px solid var(--border-color);
+            padding: 20px;
+            font-family: 'Courier New', monospace;
+            font-size: 0.9rem;
+            white-space: pre-wrap;
+            overflow-x: auto;
+        }
+
+        @media (max-width: 768px) {
+            .container {
+                padding: 15px;
+            }
+
+            .info-grid {
+                grid-template-columns: 1fr;
+            }
+
+            .nav-buttons {
+                flex-direction: column;
+                align-items: center;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <div class="nav-buttons">
+                <a href="/" class="btn btn-secondary">Dashboard</a>
+                <a href="upload.html" class="btn btn-secondary">Upload</a>
+                <a href="/files" class="btn btn-secondary">Files</a>
+            </div>
+            <h1>Server Information</h1>
+            <p style="color: var(--text-muted);">
+                Server 2 configuration and status
+            </p>
+        </div>
+
+        <div class="info-grid">
+            <div class="info-card">
+                <h3>Server Status</h3>
+                <table class="info-table">
+                    <tr>
+                        <th>Property</th>
+                        <th>Value</th>
+                    </tr>
+                    <tr>
+                        <td>Server Name</td>
+                        <td><strong>server2</strong></td>
+                    </tr>
+                    <tr>
+                        <td>Status</td>
+                        <td><span class="status-online">Online</span></td>
+                    </tr>
+                    <tr>
+                        <td>HTTP Version</td>
+                        <td>HTTP/1.1</td>
+                    </tr>
+                    <tr>
+                        <td>Architecture</td>
+                        <td>Event-Driven (mio)</td>
+                    </tr>
+                    <tr>
+                        <td>Language</td>
+                        <td>Rust</td>
+                    </tr>
+                </table>
+            </div>
+
+            <div class="info-card">
+                <h3>Network Configuration</h3>
+                <table class="info-table">
+                    <tr>
+                        <th>Property</th>
+                        <th>Value</th>
+                    </tr>
+                    <tr>
+                        <td>Host</td>
+                        <td>127.0.0.1</td>
+                    </tr>
+                    <tr>
+                        <td>Primary Port</td>
+                        <td>8083</td>
+                    </tr>
+                    <tr>
+                        <td>Secondary Ports</td>
+                        <td>8082, 8084</td>
+                    </tr>
+                    <tr>
+                        <td>Virtual Hosting</td>
+                        <td>Enabled</td>
+                    </tr>
+                    <tr>
+                        <td>Keep-Alive</td>
+                        <td>Supported</td>
+                    </tr>
+                </table>
+            </div>
+
+            <div class="info-card">
+                <h3>Server Features</h3>
+                <ul class="feature-list">
+                    <li>• <strong>HTTP Methods:</strong> GET, POST, PUT, DELETE, HEAD</li>
+                    <li>• <strong>File Upload:</strong> Multipart form-data support</li>
+                    <li>• <strong>Directory Listing:</strong> Enabled for browsing files</li>
+                    <li>• <strong>Static Files:</strong> Efficient file serving</li>
+                    <li>• <strong>Error Pages:</strong> Custom error handling</li>
+                    <li>• <strong>Request Limits:</strong> 2MB body size limit</li>
+                    <li>• <strong>File Management:</strong> Upload, delete operations</li>
+                    <li>• <strong>Connection Pooling:</strong> Up to 5000 concurrent</li>
+                </ul>
+            </div>
+
+            <div class="info-card">
+                <h3>Routes Configuration</h3>
+                <table class="info-table">
+                    <tr>
+                        <th>Path</th>
+                        <th>Methods</th>
+                        <th>Purpose</th>
+                    </tr>
+                    <tr>
+                        <td><code>/</code></td>
+                        <td>GET, POST, HEAD</td>
+                        <td>Main website root</td>
+                    </tr>
+                    <tr>
+                        <td><code>/upload/</code></td>
+                        <td>POST, PUT, GET</td>
+                        <td>File upload handling</td>
+                    </tr>
+                    <tr>
+                        <td><code>/files</code></td>
+                        <td>GET, DELETE</td>
+                        <td>File browsing and management</td>
+                    </tr>
+                </table>
+            </div>
+        </div>
+
+        <div class="config-section">
+            <h3 style="color: var(--primary-color); margin-bottom: 15px;">Key Configuration</h3>
+            <div class="config-code">{
+  "server_name": "server2",
+  "host": "127.0.0.1",
+  "ports": [8082, 8083, 8084],
+  "client_max_body_size": 2097152,
+  
+  "features": {
+    "virtual_hosting": true,
+    "authentication": false,
+    "cgi_support": false,
+    "file_uploads": true,
+    "custom_errors": true,
+    "directory_listing": true,
+    "keep_alive": true
+  },
+  
+  "limits": {
+    "max_body_size": "2MB",
+    "path_traversal_protection": true
+  }
+}</div>
+        </div>
+
+        <div class="config-section">
+            <h3 style="color: var(--primary-color); margin-bottom: 15px;">🔧 Quick Tests</h3>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 15px;">
+                <a href="/files" class="btn btn-secondary">📂 Browse Files</a>
+                <a href="upload.html" class="btn btn-secondary">📤 Test Upload</a>
+                <a href="/" class="btn btn-secondary">🏠 Home</a>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

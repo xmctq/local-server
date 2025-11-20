@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """
 Login CGI Script
 Handles user authentication and session creation
@@ -6,6 +7,10 @@ Handles user authentication and session creation
 
 import os
 import sys
+import io
+
+# Ensure stdout uses UTF-8 encoding on Windows
+sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='utf-8')
 import urllib.parse
 import uuid
 import time
@@ -68,7 +73,7 @@ if content_length > 0:
         
         # Return success with session cookie
         print("Content-Type: text/html")
-        print(f"Set-Cookie: session_id={session_id}; Path=/; HttpOnly; Max-Age=3600")
+        print(f"Set-Cookie: auth_token={session_id}; Path=/; HttpOnly; Max-Age=3600")
         print("Location: /secret")
         print()  # Empty line to end headers
         
@@ -101,7 +106,7 @@ if content_length > 0:
         <strong>Login Failed!</strong><br>
         Invalid username or password.
     </div>
-    <a href="/login">← Back to Login</a>
+    <a href="/login">&larr; Back to Login</a>
 </body>
 </html>""")
 else:
