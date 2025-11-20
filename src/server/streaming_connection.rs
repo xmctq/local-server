@@ -38,6 +38,12 @@ pub struct StreamingConnection {
     pub created_at: Instant,
     /// Number of requests handled on this connection
     pub requests_handled: u32,
+    /// Write buffer for outgoing response data (non-blocking writes)
+    pub write_buffer: Vec<u8>,
+    /// Number of bytes already written from write_buffer
+    pub write_position: usize,
+    /// Flag to close connection after current response is sent
+    pub close_after_write: bool,
 }
 
 impl StreamingConnection {
@@ -53,66 +59,60 @@ impl StreamingConnection {
             parsed_position: 0,
             created_at: Instant::now(),
             requests_handled: 0,
+            write_buffer: Vec::new(),
+            write_position: 0,
+            close_after_write: false,
         })
     }
 
     /// Try to read data from socket and parse HTTP request with body size limit
+    /// CRITICAL: This performs ONLY ONE read operation per call (as required by I/O multiplexing)
+    /// Returns: Ok(Some(request)) if complete request parsed, Ok(None) if need more data, Err on error
     pub fn try_read_with_limit(
         &mut self,
         max_body_size: Option<usize>,
     ) -> io::Result<Option<HttpRequest>> {
-        let mut total_bytes_read = 0;
+        // === SINGLE READ OPERATION PER CALL ===
+        // This is called only when epoll/kqueue reports the socket is readable
+        let mut temp_buffer = [0u8; 8192];
 
-        // Keep reading until WouldBlock to get all available data
-        loop {
-            let mut temp_buffer = [0u8; 4096];
-
-            match self.stream.read(&mut temp_buffer) {
-                Ok(0) => {
-                    // Client closed connection - this is normal after sending response
-                    return Err(io::Error::new(
-                        io::ErrorKind::ConnectionAborted,
-                        "Connection closed by client",
-                    ));
-                }
-                Ok(n) => {
-                    total_bytes_read += n;
-                    let new_data = &temp_buffer[..n];
-
-                    // Add data to buffer
-                    self.buffer.extend_from_slice(new_data);
-
-                    // Continue reading to get all available data
-                    // Don't parse until we've read all available data
-                }
-                Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
-                    // No more data available right now - now we can try parsing
-                    break;
-                }
-                Err(e) => return Err(e),
+        match self.stream.read(&mut temp_buffer) {
+            Ok(0) => {
+                // Client closed connection - this is normal after sending response
+                return Err(io::Error::new(
+                    io::ErrorKind::ConnectionAborted,
+                    "Connection closed by client",
+                ));
             }
-        }
+            Ok(n) => {
+                // Successfully read n bytes
+                let new_data = &temp_buffer[..n];
+                self.buffer.extend_from_slice(new_data);
 
-        // If we read any data, try to parse it
-        if total_bytes_read > 0 {
-            // Try to parse with all the data we've accumulated
-            match self.try_parse_request_with_limit(max_body_size) {
-                Ok(Some(request)) => {
-                    self.requests_handled += 1;
-                    return Ok(Some(request));
-                }
-                Ok(None) => {
-                    // Need more data, continue
-                    return Ok(None);
-                }
-                Err(parse_error) => {
-                    // Parsing error, close connection
-                    return Err(io::Error::new(io::ErrorKind::InvalidData, parse_error));
+                // Try to parse the accumulated data
+                match self.try_parse_request_with_limit(max_body_size) {
+                    Ok(Some(request)) => {
+                        self.requests_handled += 1;
+                        return Ok(Some(request));
+                    }
+                    Ok(None) => {
+                        // Need more data - will wait for next readable event from epoll
+                        return Ok(None);
+                    }
+                    Err(parse_error) => {
+                        // Parsing error, close connection
+                        return Err(io::Error::new(io::ErrorKind::InvalidData, parse_error));
+                    }
                 }
             }
-        } else {
-            // No data read
-            return Ok(None);
+            Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
+                // No data available right now - should not happen since we're called when readable
+                return Ok(None);
+            }
+            Err(e) => {
+                // I/O error - connection should be closed
+                return Err(e);
+            }
         }
     }
 
@@ -410,11 +410,66 @@ impl StreamingConnection {
         self.request_line = None;
         self.body.clear();
         self.parsed_position = 0;
+        self.write_buffer.clear();
+        self.write_position = 0;
+        self.close_after_write = false;
     }
 
-    /// Send response data to client
-    pub fn send_response(&mut self, data: &[u8]) -> io::Result<usize> {
-        self.stream.write(data)
+    /// Queue response data for sending (non-blocking write buffer)
+    /// This adds data to write buffer without actually writing
+    pub fn queue_response(&mut self, data: &[u8]) {
+        self.write_buffer.extend_from_slice(data);
+    }
+
+    /// Try to write buffered data to socket (non-blocking)
+    /// CRITICAL: This performs ONLY ONE write operation per call (as required by I/O multiplexing)
+    /// Returns: Ok(true) if all data written, Ok(false) if more writes needed, Err on error
+    pub fn try_write(&mut self) -> io::Result<bool> {
+        if self.write_position >= self.write_buffer.len() {
+            // Nothing to write or all data written
+            return Ok(true);
+        }
+
+        // === SINGLE WRITE OPERATION PER CALL ===
+        // This is called only when epoll/kqueue reports the socket is writable
+        let remaining = &self.write_buffer[self.write_position..];
+        
+        match self.stream.write(remaining) {
+            Ok(0) => {
+                // Socket closed
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "Failed to write to socket",
+                ));
+            }
+            Ok(n) => {
+                self.write_position += n;
+                
+                // Check if all data has been written
+                if self.write_position >= self.write_buffer.len() {
+                    // All data written successfully
+                    self.write_buffer.clear();
+                    self.write_position = 0;
+                    return Ok(true);
+                } else {
+                    // More data to write - will wait for next writable event
+                    return Ok(false);
+                }
+            }
+            Err(ref e) if e.kind() == io::ErrorKind::WouldBlock => {
+                // Socket not ready for writing - should not happen since we're called when writable
+                return Ok(false);
+            }
+            Err(e) => {
+                // I/O error - connection should be closed
+                return Err(e);
+            }
+        }
+    }
+
+    /// Check if there's data pending to be written
+    pub fn has_pending_writes(&self) -> bool {
+        self.write_position < self.write_buffer.len()
     }
 
     /// Check if this connection has timed out

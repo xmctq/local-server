@@ -347,7 +347,7 @@ pub fn route_request(
                                         return Ok(response);
                                     }
                                     Err(error) => {
-                                        return Ok(HttpResponse::error_with_message(400, "Bad Request", &error));
+                                        return Ok(HttpResponse::error_with_pages(400, &error, error_pages));
                                     }
                                 }
                             }

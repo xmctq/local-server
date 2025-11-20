@@ -21,7 +21,7 @@ impl HttpResponse {
     /// Create a new response from HttpError
     pub fn from_error(error: HttpError) -> Self {
         let mut headers = Headers::new();
-        headers.insert("Content-Type".into(), "text/html".into());
+        headers.insert("Content-Type".into(), "text/html; charset=utf-8".into());
         headers.insert("Content-Length".into(), error.default_page().len().to_string());
         headers.insert("Connection".into(), "close".into());
 
@@ -37,7 +37,13 @@ impl HttpResponse {
     /// Convenience: 200 OK with body
     pub fn ok(body: &[u8], mime_type: &str) -> Self {
         let mut headers = Headers::new();
-        headers.insert("Content-Type".into(), mime_type.into());
+        // Add charset=utf-8 for text content types
+        let content_type = if mime_type.starts_with("text/") && !mime_type.contains("charset") {
+            format!("{}; charset=utf-8", mime_type)
+        } else {
+            mime_type.to_string()
+        };
+        headers.insert("Content-Type".into(), content_type);
         headers.insert("Content-Length".into(), body.len().to_string());
         headers.insert("Connection".into(), "close".into());
 
@@ -90,7 +96,7 @@ impl HttpResponse {
         let body_content = error_pages.get_page(&error);
 
         let mut headers = Headers::new();
-        headers.insert("Content-Type".into(), "text/html".into());
+        headers.insert("Content-Type".into(), "text/html; charset=utf-8".into());
         headers.insert("Content-Length".into(), body_content.len().to_string());
         headers.insert("Connection".into(), "close".into());
 
@@ -120,7 +126,13 @@ impl HttpResponse {
     /// HEAD response - same as GET but with no body
     pub fn head(mime_type: &str, content_length: usize) -> Self {
         let mut headers = Headers::new();
-        headers.insert("Content-Type".into(), mime_type.into());
+        // Add charset=utf-8 for text content types
+        let content_type = if mime_type.starts_with("text/") && !mime_type.contains("charset") {
+            format!("{}; charset=utf-8", mime_type)
+        } else {
+            mime_type.to_string()
+        };
+        headers.insert("Content-Type".into(), content_type);
         headers.insert("Content-Length".into(), content_length.to_string());
         headers.insert("Connection".into(), "keep-alive".into());
 

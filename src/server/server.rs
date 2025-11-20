@@ -11,7 +11,6 @@ use mio::net::TcpListener;
 use mio::{Interest, Token};
 use std::collections::HashMap;
 use std::io;
-use std::io::Write;
 
 // Aka the main server that manages virtual hosts, connections, and events
 pub struct VirtualHostManager {
@@ -128,22 +127,48 @@ impl VirtualHostManager {
     }
 
     /// Main event loop: wait for events and handle them
+    /// CRITICAL: Single poll() call per iteration handles ALL I/O events
     fn event_loop(&mut self) -> Result<(), io::Error> {
         loop {
-            // ← Infinite loop on main thread
+            // === SINGLE POLL CALL ===
             // Wait for events (timeout after 1 second to allow periodic cleanup)
+            // This ONE call detects: new connections, readable clients, writable clients
             let events = self.event_manager.wait_for_events(1000)?;
 
-            for (token, readable, _writable, error) in events {
+            // Process all events returned by the SINGLE poll call
+            for (token, readable, writable, error) in events {
                 if self.is_listener_token(token) {
-                    // If from a listener → accept new connection
-                    self.handle_new_connection(token)?;
+                    // Listener socket ready → accept new connection(s)
+                    if let Err(e) = self.handle_new_connection(token) {
+                        println!("Error accepting connection: {}", e);
+                    }
                 } else if error {
-                    // If error → close connection
+                    // Error on client socket → close connection
+                    println!("Error event on client token {}, closing connection", token.0);
                     self.handle_connection_close(token);
-                } else if readable {
-                    // If ready to read → read data
-                    self.handle_client_data(token)?;
+                } else {
+                    // Client socket has activity
+                    // Handle readable first, then writable (order matters for request/response flow)
+                    
+                    if readable {
+                        // Socket is readable → perform ONE read operation
+                        if let Err(e) = self.handle_client_read(token) {
+                            // Read error → close connection
+                            println!("Read error for client {}: {}", token.0, e);
+                            self.handle_connection_close(token);
+                            continue;
+                        }
+                    }
+                    
+                    if writable {
+                        // Socket is writable → perform ONE write operation
+                        if let Err(e) = self.handle_client_write(token) {
+                            // Write error → close connection
+                            println!("Write error for client {}: {}", token.0, e);
+                            self.handle_connection_close(token);
+                            continue;
+                        }
+                    }
                 }
             }
 
@@ -214,7 +239,9 @@ impl VirtualHostManager {
         Ok(())
     }
 
-    fn handle_client_data(&mut self, client_token: Token) -> Result<(), io::Error> {
+    /// Handle readable event on client socket
+    /// CRITICAL: Performs exactly ONE read operation per call
+    fn handle_client_read(&mut self, client_token: Token) -> Result<(), io::Error> {
         // Read and parse HTTP request from streaming connection
         let request_result = if let Some(connection) = self.connections.get_mut(&client_token) {
             // Get the server port this connection is on
@@ -347,19 +374,21 @@ impl VirtualHostManager {
                     .insert("Connection".into(), "keep-alive".into()); // ← HTTP/1.1
             }
 
-            //  Send response
+            // Queue response for sending (non-blocking write)
             if let Some(connection) = self.connections.get_mut(&client_token) {
-                connection.send_response(&response.to_bytes())?;
-            }
-
-            // Close connection if needed
-            if will_close {
-                self.handle_connection_close(client_token);
-            } else {
-                // Reset connection for next request (HTTP keep-alive)
-                if let Some(connection) = self.connections.get_mut(&client_token) {
-                    connection.reset(); // ← Reuse same connection!
-                }
+                // Add response to write buffer
+                connection.queue_response(&response.to_bytes());
+                
+                // Mark for close if needed
+                connection.close_after_write = will_close;
+                
+                // Reregister socket to monitor for WRITABLE events
+                // Now poll will notify us when socket is ready to write
+                self.event_manager.reregister(
+                    &mut connection.stream,
+                    client_token,
+                    Interest::READABLE | Interest::WRITABLE
+                )?;
             }
         } else if let Some((Err(err), _client_addr)) = request_result {
             // This handles parsing errors
@@ -389,30 +418,94 @@ impl VirtualHostManager {
                 println!("Failed to parse HTTP request: {}", err);
                 if let Some(connection) = self.connections.get_mut(&client_token) {
                     let response = HttpResponse::error(status_code, status_message);
-                    if let Err(_) = connection.send_response(&response.to_bytes()) {
-                        // If send fails, close immediately
+                    // Queue error response for sending
+                    connection.queue_response(&response.to_bytes());
+                    // Always close after error response
+                    connection.close_after_write = true;
+                    
+                    // Reregister for write events to send error response
+                    if let Err(e) = self.event_manager.reregister(
+                        &mut connection.stream,
+                        client_token,
+                        Interest::READABLE | Interest::WRITABLE
+                    ) {
+                        println!("Failed to reregister socket: {}", e);
                         self.handle_connection_close(client_token);
                         return Ok(());
                     }
-
-                    // For body size errors, try to flush and give client time to read response
-                    if status_code == 413 {
-                        if let Err(_) = connection.stream.flush() {
-                            // If flush fails, close connection
-                            self.handle_connection_close(client_token);
-                            return Ok(());
-                        }
-                        // Don't close immediately for 413 errors - let client read the response
-                        return Ok(());
-                    }
+                    // Connection will be closed after error response is sent
+                } else {
+                    self.handle_connection_close(client_token);
                 }
-
-                // Close connection on other parse errors
-                self.handle_connection_close(client_token);
             }
         }
 
         // Note: HTTP/1.1 connection management is now handled above in the streaming logic
+
+        Ok(())
+    }
+
+    /// Handle writable event on client socket
+    /// CRITICAL: Performs exactly ONE write operation per call
+    fn handle_client_write(&mut self, client_token: Token) -> Result<(), io::Error> {
+        let should_close;
+        let should_reset;
+        let needs_more_writes;
+
+        // Try to write buffered data
+        if let Some(connection) = self.connections.get_mut(&client_token) {
+            // Check if there's data to write
+            if !connection.has_pending_writes() {
+                // No pending writes - shouldn't happen but handle gracefully
+                return Ok(());
+            }
+
+            // Perform ONE write operation
+            match connection.try_write() {
+                Ok(true) => {
+                    // All data written successfully
+                    // Check if connection should be closed
+                    should_close = connection.close_after_write;
+                    should_reset = !should_close; // Reset for keep-alive if not closing
+                    needs_more_writes = false;
+                }
+                Ok(false) => {
+                    // Partial write - more data to send
+                    // Keep monitoring for writable events
+                    should_close = false;
+                    should_reset = false;
+                    needs_more_writes = true;
+                }
+                Err(e) => {
+                    // Write error - close connection
+                    println!("Write error for client {}: {}", client_token.0, e);
+                    return Err(e);
+                }
+            }
+        } else {
+            // Connection not found
+            return Ok(());
+        }
+
+        // Handle post-write actions
+        if should_close {
+            // All data sent, close connection
+            self.handle_connection_close(client_token);
+        } else if should_reset {
+            // All data sent, reset for keep-alive
+            if let Some(connection) = self.connections.get_mut(&client_token) {
+                connection.reset();
+                // Reregister for read-only events (wait for next request)
+                self.event_manager.reregister(
+                    &mut connection.stream,
+                    client_token,
+                    Interest::READABLE
+                )?;
+            }
+        } else if needs_more_writes {
+            // More data to write, keep WRITABLE interest
+            // Socket already registered for READABLE | WRITABLE, no change needed
+        }
 
         Ok(())
     }

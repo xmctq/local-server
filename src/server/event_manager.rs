@@ -36,6 +36,14 @@ impl EventManager {
         self.poll.registry().register(source, token, interest)
     }
 
+    /// Reregister a mio source with different interest (e.g., add WRITABLE interest)
+    pub fn reregister<S>(&mut self, source: &mut S, token: Token, interest: Interest) -> io::Result<()>
+    where
+        S: mio::event::Source,
+    {
+        self.poll.registry().reregister(source, token, interest)
+    }
+
     /// Deregister a mio source
     pub fn deregister<S>(&mut self, source: &mut S) -> io::Result<()>
     where

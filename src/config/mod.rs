@@ -346,6 +346,7 @@ impl Config {
                     directory_listing: Some(false),
                     cgi_extension: None,
                     cgi_path: None,
+                    upload_dir: None,
                 }],
             }],
         }
