@@ -260,7 +260,7 @@
                     <li>• <strong>CGI Support:</strong> Python script execution</li>
                     <li>• <strong>Static Files:</strong> Efficient file serving</li>
                     <li>• <strong>Error Pages:</strong> Custom error handling</li>
-                    <li>• <strong>Request Limits:</strong> 1MB body size limit</li>
+                    <li>• <strong>Request Limits:</strong> 10MB body size limit</li>
                     <li>• <strong>Connection Pooling:</strong> Up to 5000 concurrent</li>
                 </ul>
             </div>
@@ -303,7 +303,7 @@
   "host": "127.0.0.1",
   "ports": [8080, 8081, 8082],
   "server_name": "server1",
-  "client_max_body_size": 1048576,
+  "client_max_body_size": 10485760,
   "error_pages": {
     "404": "www/server1/errors/404.html",
     "405": "www/server1/errors/405.html"
