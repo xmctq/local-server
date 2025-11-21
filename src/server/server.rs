@@ -12,6 +12,15 @@ use mio::{Interest, Token};
 use std::collections::HashMap;
 use std::io;
 
+// Nginx-style timeout configuration (in seconds)
+// These timeouts are implemented in StreamingConnection::is_timed_out()
+// - keepalive_timeout: 75s  - Idle time between requests
+// - client_body_timeout: 60s - Reading request headers/body
+// - send_timeout: 60s - Sending response
+const _KEEPALIVE_TIMEOUT: u64 = 75;  // Not directly used, implemented in StreamingConnection
+const _READ_TIMEOUT: u64 = 60;       // Not directly used, implemented in StreamingConnection
+const _WRITE_TIMEOUT: u64 = 60;      // Not directly used, implemented in StreamingConnection
+
 // Aka the main server that manages virtual hosts, connections, and events
 pub struct VirtualHostManager {
     config: Config,
@@ -178,15 +187,21 @@ impl VirtualHostManager {
     }
 
     /// Clean up connections that have timed out
+    /// Uses nginx-style timeouts based on connection state:
+    /// - 75s for keep-alive (idle between requests)
+    /// - 60s for reading request
+    /// - 60s for writing response
     fn cleanup_timed_out_connections(&mut self) {
-        const TIMEOUT_SECONDS: u64 = 10;
-
         let mut timed_out_tokens = Vec::new();
 
         for (token, connection) in &self.connections {
-            if connection.is_timed_out(TIMEOUT_SECONDS) {
+            if connection.is_timed_out() {
                 timed_out_tokens.push(*token);
             }
+        }
+
+        if !timed_out_tokens.is_empty() {
+            println!("🧹 Cleaning up {} timed-out connections", timed_out_tokens.len());
         }
 
         for token in timed_out_tokens {

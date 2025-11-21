@@ -36,6 +36,8 @@ pub struct StreamingConnection {
     pub parsed_position: usize,
     /// Connection creation time for timeout handling
     pub created_at: Instant,
+    /// Last activity time - updated on every read/write operation
+    pub last_activity: Instant,
     /// Number of requests handled on this connection
     pub requests_handled: u32,
     /// Write buffer for outgoing response data (non-blocking writes)
@@ -48,6 +50,7 @@ pub struct StreamingConnection {
 
 impl StreamingConnection {
     pub fn new(stream: TcpStream, addr: SocketAddr) -> io::Result<Self> {
+        let now = Instant::now();
         Ok(Self {
             stream,
             addr,
@@ -57,7 +60,8 @@ impl StreamingConnection {
             request_line: None,
             body: Vec::new(),
             parsed_position: 0,
-            created_at: Instant::now(),
+            created_at: now,
+            last_activity: now,
             requests_handled: 0,
             write_buffer: Vec::new(),
             write_position: 0,
@@ -88,6 +92,9 @@ impl StreamingConnection {
                 // Successfully read n bytes
                 let new_data = &temp_buffer[..n];
                 self.buffer.extend_from_slice(new_data);
+                
+                // Update last activity time on successful read
+                self.last_activity = Instant::now();
 
                 // Try to parse the accumulated data
                 match self.try_parse_request_with_limit(max_body_size) {
@@ -445,6 +452,9 @@ impl StreamingConnection {
             Ok(n) => {
                 self.write_position += n;
                 
+                // Update last activity time on successful write
+                self.last_activity = Instant::now();
+                
                 // Check if all data has been written
                 if self.write_position >= self.write_buffer.len() {
                     // All data written successfully
@@ -472,8 +482,35 @@ impl StreamingConnection {
         self.write_position < self.write_buffer.len()
     }
 
-    /// Check if this connection has timed out
-    pub fn is_timed_out(&self, timeout_secs: u64) -> bool {
+    /// Check if this connection has timed out based on connection state
+    /// Uses nginx-style timeouts:
+    /// - Keep-alive timeout: 75s (idle connection between requests)
+    /// - Read timeout: 60s (reading request headers/body)
+    /// - Write timeout: 60s (sending response)
+    pub fn is_timed_out(&self) -> bool {
+        let idle_time = self.last_activity.elapsed().as_secs();
+        
+        match self.state {
+            ConnectionState::ReadingHeaders | ConnectionState::ReadingBody { .. } | ConnectionState::ReadingChunkedBody { .. } => {
+                // Client is sending request - use read timeout
+                idle_time > 60  // client_body_timeout: 60s
+            }
+            _ => {
+                // Connection is idle or writing response
+                if self.has_pending_writes() {
+                    // Currently sending response - use send timeout
+                    idle_time > 60  // send_timeout: 60s
+                } else {
+                    // Idle between requests - use keep-alive timeout
+                    idle_time > 75  // keepalive_timeout: 75s
+                }
+            }
+        }
+    }
+    
+    /// Legacy method for backward compatibility (uses keepalive timeout)
+    #[allow(dead_code)]
+    pub fn is_timed_out_legacy(&self, timeout_secs: u64) -> bool {
         self.created_at.elapsed().as_secs() > timeout_secs
     }
 }

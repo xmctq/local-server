@@ -23,16 +23,16 @@ cargo run --bin server custom_config.json
 
 **Answer:**
 1. Binds to TCP port(s) and listens for connections
-2. Accepts client connections
+2. Accepts TCP client connections
 3. Reads and parses HTTP requests (method, URI, headers, body)
 4. Routes request based on configuration rules
 5. Processes request (serve file, execute CGI, etc.)
 6. Sends HTTP response back to client
 7. Manages connection lifecycle (keep-alive or close)
 
-**Your Implementation:**
+**Our Implementation:**
 - Event-driven I/O multiplexing using `mio`
-- Single-threaded with non-blocking sockets
+- Single-threaded with non-blocking sockets 
 - Virtual host support based on Host header + port
 - See `src/server/server.rs` for main event loop
 
@@ -74,6 +74,14 @@ fn event_loop(&mut self) -> Result<(), io::Error> {
         
         for (token, readable, writable, error) in events {
             // Process all events from ONE poll call
+            
+            if readable {
+                self.handle_client_read(token)?;  // ← ONE read per client
+            }
+            
+            if writable {
+                self.handle_client_write(token)?; // ← ONE write per client
+            }
         }
     }
 }
@@ -81,8 +89,12 @@ fn event_loop(&mut self) -> Result<(), io::Error> {
 
 One `poll()` call detects:
 - New connections (listener readable)
-- Client data available (client readable)
-- Client ready for writing (client writable)
+- Client data available (client readable) → triggers **one** `read()` in `handle_client_read()`
+- Client ready for writing (client writable) → triggers **one** `write()` in `handle_client_write()`
+
+**Where Read/Write Happen:**
+- **Read**: `src/server/streaming_connection.rs` - `try_read_with_limit()` (called from `handle_client_read()`)
+- **Write**: `src/server/streaming_connection.rs` - `try_write()` (called from `handle_client_write()`)
 
 ---
 
@@ -288,6 +300,64 @@ Server Response (50KB):
 - ✅ Lower latency (event-driven)
 - ✅ Higher throughput (single poll call)
 - ✅ Scalable to thousands of concurrent connections
+
+---
+
+### **Connection Lifecycle**
+
+This diagram shows how a single connection flows through the event-driven architecture:
+
+```
+┌─────────────────────────────────────────────────────────────────┐
+│                    CONNECTION LIFECYCLE                          │
+└─────────────────────────────────────────────────────────────────┘
+
+1. NEW CONNECTION
+   ↓
+   register(stream, READABLE)  ← Listen for incoming request
+   ↓
+   
+2. WAITING FOR REQUEST
+   ↓ [Data arrives]
+   poll() returns (readable=true)
+   ↓
+   
+3. READING REQUEST
+   handle_client_read() {
+       read() into buffer
+       if request_complete:
+           generate_response()
+           queue_response(write_buffer)
+           reregister(READABLE | WRITABLE)  ← ADD writable interest
+   }
+   ↓
+   
+4. WAITING TO WRITE
+   ↓ [Socket buffer has space]
+   poll() returns (writable=true)
+   ↓
+   
+5. WRITING RESPONSE
+   handle_client_write() {
+       write() from write_buffer
+       if write_complete:
+           if keep_alive:
+               reregister(READABLE)  ← REMOVE writable, back to read-only
+           else:
+               close_connection()
+   }
+   ↓
+   
+6. KEEP-ALIVE → Back to step 2
+   OR
+   CLOSE → Connection ends
+```
+
+**Key Points:**
+- **Interest flags control events**: Only registering `WRITABLE` when we have data to send
+- **No busy-waiting**: Server sleeps in `poll()` until events occur
+- **State-driven**: Interest flags change based on connection state
+- **Keep-alive support**: Connection returns to `READABLE`-only after response completes
 
 ---
 
