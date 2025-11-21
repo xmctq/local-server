@@ -62,29 +62,35 @@ impl FileServer {
             return Err(io::Error::new(io::ErrorKind::NotFound, "File not found"));
         }
 
-        // Nginx-style behavior: Handle directory requests
+        // Handle directory requests (Nginx-style behavior)
         if full_path.is_dir() {
-            // Directory found - try to serve index file if configured
+            // First, try to serve index file if configured (regardless of directory_listing setting)
             if !index_file.is_empty() {
                 let index_path = full_path.join(index_file);
                 if index_path.exists() && index_path.is_file() {
-                    // Index file exists - serve it
+                    // Index file found - serve it (Nginx always prefers index over listing)
                     full_path = index_path;
-                } else if allow_directory_listing {
-                    // No index file but directory listing enabled
+                } else {
+                    // Index file not found - check directory_listing setting
+                    if allow_directory_listing {
+                        // Directory listing enabled - show directory contents as fallback
+                        let listing_html = Self::generate_directory_listing(&full_path, path)?;
+                        return Ok((listing_html.into_bytes(), "text/html".to_string(), 200));
+                    } else {
+                        // Directory listing disabled and no index - return 403 Forbidden
+                        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Directory listing is disabled"));
+                    }
+                }
+            } else {
+                // No index file configured - check directory_listing setting
+                if allow_directory_listing {
+                    // Directory listing enabled - show directory contents
                     let listing_html = Self::generate_directory_listing(&full_path, path)?;
                     return Ok((listing_html.into_bytes(), "text/html".to_string(), 200));
                 } else {
-                    // No index file and directory listing disabled - return 403 (like Nginx)
-                    return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Directory access forbidden"));
+                    // Directory listing disabled and no index - return 403 Forbidden
+                    return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Directory listing is disabled"));
                 }
-            } else if allow_directory_listing {
-                // No index configured but directory listing enabled
-                let listing_html = Self::generate_directory_listing(&full_path, path)?;
-                return Ok((listing_html.into_bytes(), "text/html".to_string(), 200));
-            } else {
-                // No index configured and directory listing disabled
-                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Directory access forbidden"));
             }
         }
 

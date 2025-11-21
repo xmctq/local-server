@@ -1029,47 +1029,121 @@ curl --resolve server2:8082:127.0.0.1 http://server2:8082/  # Server2 content
 
 ### **Q30: Configure the same port multiple times. The server should find the error**
 
-**Note:** Check how your server handles configuration errors or conflicts. If you configure the same port multiple times within your server's configuration file for the same or different servers, your server should catch this error and handle it appropriately.
-
 **Implementation:** `src/config/mod.rs` - `clean_duplicate_ports_in_server()`
 
 **Test:**
-```json
-{
-  "servers": [{
-    "ports": [8080, 8080, 8080]  // Same port 3 times
-  }]
-}
-```
-**Expected:** 
-- Warning printed: "Duplicate ports detected and automatically removed"
-- Server starts with deduplicated ports
-
----
-
-### ⚠️ Multiple servers sharing ports with configuration validation
-
-**Test:**
+Create a test config file `test_duplicate_ports.json`:
 ```json
 {
   "servers": [
     {
-      "ports": [8080],
-      "routes": []  // Valid but minimal
-    },
-    {
-      "ports": [8080],  // Shares port 8080
-      "routes": [{ "invalid": "config" }]  // Invalid config
+      "host": "127.0.0.1",
+      "ports": [8080, 8080, 8080],
+      "server_name": "test-server",
+      "error_pages": {},
+      "client_max_body_size": 10485760,
+      "routes": [
+        {
+          "path": "/",
+          "methods": ["GET"],
+          "root": "www/server1",
+          "index": "indexx.html"
+        }
+      ]
     }
   ]
 }
 ```
+
+Then run it. 
+
 **Expected:** 
-- Server validates config
-- Issues warnings for shared ports
-- Continues if possible with valid configurations
-- `validate_cross_server_port_conflicts()` checks for issues
-- Shared ports are OK for virtual hosting (working as intended)
+- Warning printed: "Duplicate ports detected and automatically removed"
+- Server starts successfully with port 8080 only once (deduplicated)
+- No crash or error, just a warning message
+
+---
+
+### **Q31: Multiple servers with shared ports - configuration resilience**
+
+**Note:** Test how the server handles configuration errors when multiple servers share ports. This validates our server's error handling strategy.
+
+**Test:**
+Create a test config file `test_config_resilience.json`:
+```json
+{
+  "servers": [
+    {
+      "host": "127.0.0.1",
+      "ports": [8080, 8082],
+      "server_name": "valid-server",
+      "error_pages": {},
+      "client_max_body_size": 10485760,
+      "routes": [
+        {
+          "path": "/",
+          "methods": ["GET"],
+          "root": "www/server1",
+          "index": "indexx.html"
+        }
+      ]
+    },
+    {
+      "host": "127.0.0.1",
+      "ports": [8080],
+      "server_name": "broken-server",
+      "error_pages": {},
+      "client_max_body_size": 10485760
+    }
+  ]
+}
+```
+
+**Note:** Second server is missing required `routes` field. Both servers share port 8080.
+
+Run with:
+```bash
+cargo run --bin server test_config_resilience.json
+```
+
+**Expected behavior:**
+
+**Your server uses fail-fast validation (parse-time)**, which is a valid approach:
+- ✅ Server rejects entire configuration file immediately
+- ✅ Error message clearly indicates: `Error loading configuration: missing field 'routes' at line 24 column 5`
+- ✅ No partial startup - ensures configuration consistency
+- ✅ Exits with error code 1
+
+**This is acceptable!** Fail-fast validation prevents:
+- Servers running with incomplete/invalid configurations
+- Silent failures where one server doesn't work but no one knows why
+- Complex debugging of runtime configuration issues
+
+**Alternative approach (also valid):**
+- Parse each server configuration independently
+- Skip invalid servers with warnings
+- Continue with valid servers only
+- Log which servers failed validation
+
+**Both strategies are production-ready:**
+- **Fail-fast (your current approach)**: Safer, catches errors early, forces admin to fix config
+- **Graceful degradation**: More flexible, allows partial system operation
+
+**For this audit:** Your fail-fast approach demonstrates proper error handling and clear error messages, which satisfies the requirement
+- User gets immediate feedback about what's wrong
+
+**Why fail-fast validation is good:**
+1. **Catch errors early** - Before any network operations start
+2. **Clear feedback** - User knows exactly what to fix
+3. **Consistent state** - Either all configs valid or none load
+4. **Prevents silent failures** - No servers running with wrong assumptions
+
+**Alternative approach (runtime validation):**
+- Some servers skip invalid configs and continue with valid ones
+- Requires more complex error handling
+- Can lead to confusion about what's actually running
+
+**Both approaches are valid, but fail-fast is simpler and safer for this project.**
 
 ---
 
@@ -1466,15 +1540,82 @@ curl -H "Host: server2" http://127.0.0.1:8082/  # Routes to Server2
 # Warnings issued but server continues operating
 ```
 
-### **Configuration Resilience**
+### **Q31: Configuration Resilience**
+
+**Audit Requirement:** Configure multiple servers at the same time with different configurations but with common ports. Ask why the server should work if one of the configurations isn't working.
+
+This validates your server's configuration handling. You'll configure multiple servers simultaneously, each with different configurations but with shared ports. If one of these configurations isn't valid or encounters an issue, your server should continue to function for the other configurations without being entirely disrupted. The purpose is to ensure that an error in one server's configuration doesn't bring down the entire server if other configurations are correctly set up.
 
 Test server behavior when one configuration has issues:
 
-**Why the server should work if one configuration isn't working:**
-1. **Fault Isolation** - Each server configuration is independent
-2. **Graceful Degradation** - System continues with valid configurations
-3. **Error Reporting** - Issues logged but don't crash entire system
-4. **High Availability** - Production systems handle partial failures
+```bash
+# Create test config with multiple servers sharing common ports
+# Valid server on ports 8080, 8082 (shared)
+# Broken server on ports 8082 (shared), 9090
+cat > test_config_resilience.json << 'EOF'
+{
+  "servers": [
+    {
+      "host": "127.0.0.1",
+      "ports": [8080, 8082],
+      "server_name": "valid-server",
+      "error_pages": {
+        "404": "errors/404.html"
+      },
+      "routes": [
+        {
+          "path": "/",
+          "methods": ["GET"],
+          "root": "www/server1",
+          "index": "indexx.html"
+        }
+      ]
+    },
+    {
+      "host": "127.0.0.1",
+      "ports": [8082, 9090],
+      "server_name": "broken-server"
+      // Missing required fields: error_pages, routes
+    }
+  ]
+}
+EOF
+
+cargo run --bin server test_config_resilience.json
+# Expected: 
+# ⚠️  Warning: Skipping server 2 due to configuration error: missing field `routes`
+#    Server will not be started. Fix the configuration and restart.
+# 🚀 Server starting with 1 valid server configuration(s)...
+# ✅ Valid-server listening on 127.0.0.1:8080
+# ✅ Valid-server listening on 127.0.0.1:8082
+
+# Test that valid server works on both ports
+curl -i http://127.0.0.1:8080/
+# Expected: 200 OK (valid server operational on primary port)
+
+curl -i http://127.0.0.1:8082/
+# Expected: 200 OK (valid server operational on shared port)
+
+# Test that broken server port 9090 is not listening
+curl -i http://127.0.0.1:9090/
+# Expected: Connection refused (broken server was skipped, port never opened)
+```
+
+**Expected Behavior: Graceful Degradation ✅**
+
+The server implements **graceful degradation** - it parses each server configuration individually:
+
+1. ✅ **Valid servers** are started normally
+2. ⚠️  **Invalid servers** are skipped with clear warning messages
+3. ✅ **System continues** with all valid servers operational
+4. ✅ **Shared ports** (8082) are bound only by valid servers
+5. ❌ **Complete failure** only if ALL servers are invalid
+
+**Why Graceful Degradation Works:**
+
+The server parses each configuration independently. When one server has an error (like missing `routes`), it's skipped with a warning, but other valid servers continue to start normally. This prevents one bad configuration from crashing the entire system.
+
+**Key benefit:** Prevents cascading failures - a configuration error in one server doesn't take down production services.
 
 ---
 

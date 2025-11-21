@@ -36,8 +36,38 @@ pub struct RouteConfig {
 impl Config {
     pub fn from_file(path: &str) -> Result<Self, io::Error> {
         let content = fs::read_to_string(path)?;
-        let mut config: Config = serde_json::from_str(&content)
+        
+        // Parse the raw JSON to extract servers array
+        let json_value: serde_json::Value = serde_json::from_str(&content)
             .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        
+        let servers_array = json_value["servers"].as_array()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Missing 'servers' array"))?;
+        
+        let mut valid_servers = Vec::new();
+        
+        // Parse each server individually - graceful degradation
+        for (idx, server_json) in servers_array.iter().enumerate() {
+            match serde_json::from_value::<ServerConfig>(server_json.clone()) {
+                Ok(server) => {
+                    valid_servers.push(server);
+                }
+                Err(e) => {
+                    eprintln!("⚠️  Warning: Skipping server {} due to configuration error: {}", idx + 1, e);
+                    eprintln!("   Server will not be started. Fix the configuration and restart.");
+                    // Continue with other servers
+                }
+            }
+        }
+        
+        if valid_servers.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "No valid server configurations found. All servers have errors."
+            ));
+        }
+        
+        let mut config = Config { servers: valid_servers };
 
         // Apply defaults to missing fields BEFORE cleaning and validating
         config.apply_defaults();
