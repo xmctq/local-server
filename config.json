@@ -123,20 +123,32 @@
           "path": "/uploads/",
           "methods": ["GET", "DELETE"],
           "root": "www/server2/uploads",
-          "directory_listing": true
+          "directory_listing": false
+        },
+        {
+          "path": "/uploads",
+          "methods": ["GET", "DELETE"],
+          "root": "www/server2/uploads",
+          "directory_listing": false
+        },
+        {
+          "path": "/files/",
+          "methods": ["GET", "DELETE"],
+          "root": "www/server2/files",
+          "directory_listing": false
+        },
+        {
+          "path": "/files",
+          "methods": ["GET", "DELETE"],
+          "root": "www/server2/files",
+          "directory_listing": false
         },
         {
           "path": "/",
           "methods": ["GET", "POST", "HEAD"],
           "root": "www/server2",
           "index": "index.html",
-          "directory_listing": true
-        },
-        {
-          "path": "/files",
-          "methods": ["GET", "DELETE"],
-          "root": "www/server2",
-          "directory_listing": true
+          "directory_listing": false
         }
       ]
     }

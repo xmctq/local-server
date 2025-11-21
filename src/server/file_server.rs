@@ -34,14 +34,8 @@ impl FileServer {
             ));
         }
 
-        // Default to index.html for root
-        let requested_path = if path == "/" || path.trim().is_empty() {
-            index_file
-        } else {
-            path
-        };
-
-        let sanitized_path = Self::sanitize_path(requested_path);
+        // Sanitize the requested path first (don't substitute index yet)
+        let sanitized_path = Self::sanitize_path(path);
         let mut full_path = PathBuf::from(root).join(&sanitized_path);
 
         // First check if root directory exists and is accessible
@@ -68,18 +62,28 @@ impl FileServer {
             return Err(io::Error::new(io::ErrorKind::NotFound, "File not found"));
         }
 
-        // Handle directory requests
+        // Nginx-style behavior: Handle directory requests
         if full_path.is_dir() {
-            // Try to serve index file first
-            let index_path = full_path.join(index_file);
-            if index_path.exists() && index_path.is_file() {
-                full_path = index_path;
+            // Directory found - try to serve index file if configured
+            if !index_file.is_empty() {
+                let index_path = full_path.join(index_file);
+                if index_path.exists() && index_path.is_file() {
+                    // Index file exists - serve it
+                    full_path = index_path;
+                } else if allow_directory_listing {
+                    // No index file but directory listing enabled
+                    let listing_html = Self::generate_directory_listing(&full_path, path)?;
+                    return Ok((listing_html.into_bytes(), "text/html".to_string(), 200));
+                } else {
+                    // No index file and directory listing disabled - return 403 (like Nginx)
+                    return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Directory access forbidden"));
+                }
             } else if allow_directory_listing {
-                // Generate directory listing
+                // No index configured but directory listing enabled
                 let listing_html = Self::generate_directory_listing(&full_path, path)?;
                 return Ok((listing_html.into_bytes(), "text/html".to_string(), 200));
             } else {
-                // No index file and directory listing disabled
+                // No index configured and directory listing disabled
                 return Err(io::Error::new(io::ErrorKind::PermissionDenied, "Directory access forbidden"));
             }
         }

@@ -180,13 +180,11 @@ pub fn route_request(
                         file_path
                     };
                     
-                    // Use index file from config, or default to "index.html" if not specified
-                    // BUT: if directory_listing is true and no index is configured, use empty string to skip index
-                    let index_file = if allow_directory_listing && route.index.is_none() {
-                        "" // No index file - force directory listing
-                    } else {
-                        route.index.as_deref().unwrap_or("index.html")
-                    };
+                    // Nginx-style behavior:
+                    // - If index is specified in config: use that value
+                    // - If no index specified: default to "index.html" (Nginx default)
+                    // Note: Nginx defaults to "index index.html index.htm;" even without explicit config
+                    let index_file = route.index.as_deref().unwrap_or("index.html");
 
                     match FileServer::serve_file_with_options(root, final_path, allow_directory_listing, index_file) {
                         Ok((contents, mime_type, _status_code)) => {

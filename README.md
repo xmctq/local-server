@@ -532,7 +532,7 @@ curl -H "Host: server2" http://127.0.0.1:8082/
           "methods": ["GET", "POST"],
           "root": "cgi-bin",
           "cgi_extension": "py",
-          "cgi_path": "python"
+          "cgi_path": "python3"
         },
         {
           "path": "/old-page",
@@ -549,7 +549,7 @@ curl -H "Host: server2" http://127.0.0.1:8082/
           "methods": ["GET", "POST"],
           "root": "www/server1/cgi-bin",
           "cgi_extension": "py",
-          "cgi_path": "python",
+          "cgi_path": "python3",
           "index": "login.py"
         },
         {
@@ -557,7 +557,7 @@ curl -H "Host: server2" http://127.0.0.1:8082/
           "methods": ["GET", "POST"],
           "root": "www/server1/cgi-bin",
           "cgi_extension": "py",
-          "cgi_path": "python",
+          "cgi_path": "python3",
           "index": "logout.py"
         },
         {
@@ -605,7 +605,7 @@ curl -H "Host: server2" http://127.0.0.1:8082/
           "path": "/uploads/",
           "methods": ["GET", "DELETE"],
           "root": "www/server2/uploads",
-          "directory_listing": true
+          "directory_listing": false
         },
         {
           "path": "/",
@@ -618,7 +618,7 @@ curl -H "Host: server2" http://127.0.0.1:8082/
           "path": "/files",
           "methods": ["GET", "DELETE"],
           "root": "www/server2",
-          "directory_listing": true
+          "directory_listing": false
         }
       ]
     }
@@ -945,10 +945,21 @@ curl -i -H "Cookie: $COOKIE" http://localhost:8080/secret
 
 ### **Q26: Try to list a directory, is it handled properly?**
 
-**Test:** Navigate to `http://localhost:8080/list/`  
-**Expected:** 
-- Server1: 403 Forbidden or index.html (directory listing disabled)
-- Server2: HTML directory listing (if enabled) with sorted files/folders
+**Test:**
+```bash
+# Server1 - Directory listing enabled
+curl http://localhost:8080/list/
+# Expected: HTML directory listing with files/folders
+
+# Server2 - Root has index.html
+curl http://localhost:8083/
+# Expected: Serves index.html (200 OK)
+
+# Server2 - Directory without index, listing disabled
+curl http://localhost:8083/files
+curl http://localhost:8083/uploads
+# Expected: 403 Forbidden (Nginx-style: no index + directory_listing false)
+```
 
 ---
 
@@ -963,16 +974,24 @@ curl -i -H "Cookie: $COOKIE" http://localhost:8080/secret
 
 **Test:**
 ```bash
-# GET request (unchunked)
+# Test 1: GET request (unchunked)
 curl http://localhost:8080/cgi-bin/hello.py
+# Expected: 200 OK with CGI script output
 
-# POST request (chunked)
-printf "POST /cgi-bin/hello.py HTTP/1.1\r\nHost: 127.0.0.1:8080\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n0\r\n\r\n" | nc 127.0.0.1 8080
-
-# POST with Content-Length (unchunked)
+# Test 2: POST with Content-Length (unchunked)
 curl -X POST -H "Content-Type: text/plain" -d "test data" http://localhost:8080/cgi-bin/hello.py
+# Expected: CGI receives POST data, returns 200 OK
+
+# Test 3: POST with chunked encoding (multiple chunks - if nc/netcat available)
+echo -e "POST /cgi-bin/hello.py HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n6\r\n world\r\n0\r\n\r\n" | nc localhost 8080
+# Expected: Server decodes two chunks and passes "hello world" to CGI script
+# Chunk 1: 5 bytes = "hello"
+# Chunk 2: 6 bytes = " world"
+# Final chunk: 0 (end of message)
 ```
-**Expected:** CGI scripts execute, output returned correctly with proper decoding
+**Expected:** CGI scripts execute successfully with both chunked and unchunked data
+
+**Note:** Most HTTP clients (curl, browsers) automatically use chunked encoding for large requests. The server transparently decodes it.
 
 ---
 
@@ -980,8 +999,31 @@ curl -X POST -H "Content-Type: text/plain" -d "test data" http://localhost:8080/
 
 ### **Q29: Configure multiple ports and websites and ensure it is working as expected**
 
-**Test:** Already configured - server1 on 8080-8082, server2 on 8082-8084  
-**Expected:** All ports work, virtual hosting correct on shared port 8082
+**Current configuration:**
+- **Server1:** Ports 8080, 8081, 8082
+- **Server2:** Ports 8082, 8083, 8084
+- **Shared port:** 8082 (virtual hosting demonstration)
+
+**Test:**
+```bash
+# Test Server1 on all its ports
+curl http://localhost:8080/  # Server1 - indexx.html
+curl http://localhost:8081/  # Server1 - indexx.html
+curl http://localhost:8082/  # Server1 or Server2 (depends on Host header)
+
+# Test Server2 on all its ports
+curl http://localhost:8083/  # Server2 - index.html
+curl http://localhost:8084/  # Server2 - index.html
+
+# Test virtual hosting on shared port 8082
+curl -H "Host: server1" http://localhost:8082/  # Routes to Server1
+curl -H "Host: server2" http://localhost:8082/  # Routes to Server2
+
+# Test with --resolve for explicit hostname resolution
+curl --resolve server1:8082:127.0.0.1 http://server1:8082/  # Server1 content
+curl --resolve server2:8082:127.0.0.1 http://server2:8082/  # Server2 content
+```
+**Expected:** All ports work correctly, virtual hosting distinguishes servers on shared port 8082
 
 ---
 
