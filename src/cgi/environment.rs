@@ -17,6 +17,7 @@ pub fn setup_environment(command: &mut Command, request: &CgiRequest) {
         ("GATEWAY_INTERFACE", "CGI/1.1"),
         ("SCRIPT_NAME", &request.script_path),
         ("REMOTE_ADDR", request.remote_addr.as_str()),
+        ("HTTP_COOKIE", request.cookies.as_str()), // Pass cookies to CGI script
     ];
 
     // Set all environment variables in the command

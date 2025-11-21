@@ -9,6 +9,7 @@ pub struct CgiRequest {
     pub server_name: String,
     pub server_port: u16,
     pub remote_addr: String,
+    pub cookies: String, // Cookie header value
 }
 
 impl CgiRequest {
@@ -22,6 +23,7 @@ impl CgiRequest {
         server_name: &str,
         server_port: u16,
         remote_addr: &str,
+        cookies: &str,
     ) -> Self {
         CgiRequest {
             script_path,
@@ -33,6 +35,7 @@ impl CgiRequest {
             server_name: server_name.to_string(),
             server_port,
             remote_addr: remote_addr.to_string(),
+            cookies: cookies.to_string(),
         }
     }
 }

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH, Instant, Duration};
 use std::fs;
 use crate::http::{HttpRequest, HttpResponse};
 
@@ -33,20 +33,26 @@ impl Session {
 
 /// Authentication manager - handles session validation only
 /// Login/logout operations are handled by CGI scripts (nginx-style)
+/// Uses in-memory cache with periodic file sync for optimal performance
 pub struct AuthManager {
     sessions: HashMap<String, Session>,
+    last_file_check: Instant,  // Track when we last reloaded from file
 }
 
 impl AuthManager {
     pub fn new() -> Self {
         AuthManager {
             sessions: HashMap::new(),
+            last_file_check: Instant::now(),
         }
     }
 
     /// Check if request is authorized and handle expired sessions
     /// Load sessions from sessions.json file (created by CGI login script)
     fn load_sessions_from_file(&mut self) {
+        // Clear existing sessions first (to sync with file state)
+        self.sessions.clear();
+        
         if let Ok(content) = fs::read_to_string("sessions.json") {
             if let Ok(json_sessions) = serde_json::from_str::<HashMap<String, serde_json::Value>>(&content) {
                 for (session_id, session_data) in json_sessions {
@@ -68,8 +74,14 @@ impl AuthManager {
     }
 
     pub fn check_authorization(&mut self, request: &HttpRequest) -> AuthResult {
-        // Load sessions from file before checking (sync with CGI-created sessions)
-        self.load_sessions_from_file();
+        let now = Instant::now();
+        
+        // Only reload from file every 1 second (Nginx-style caching)
+        // This prevents disk I/O on every request while keeping logout responsive
+        if now.duration_since(self.last_file_check) > Duration::from_secs(1) {
+            self.load_sessions_from_file();
+            self.last_file_check = now;
+        }
         
         let cookies = request.cookies();
         

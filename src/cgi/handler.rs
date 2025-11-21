@@ -81,6 +81,7 @@ impl CgiHandler {
         server_name: &str,
         server_port: u16,
         remote_addr: &str,
+        cookies: &str,
         configured_interpreter: Option<&str>,
     ) -> Result<Vec<u8>, io::Error> {
         let request = CgiRequest::new(
@@ -92,6 +93,7 @@ impl CgiHandler {
             server_name,
             server_port,
             remote_addr,
+            cookies,
         );
 
         self.execute_cgi_with_interpreter(&request, configured_interpreter)

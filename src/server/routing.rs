@@ -125,6 +125,13 @@ pub fn route_request(
                     let server_name = parts[0];
                     let server_port = parts.get(1).and_then(|p| p.parse().ok()).unwrap_or(80);
 
+                    // Extract cookies from request headers
+                    let cookies = request
+                        .headers
+                        .get("cookie")
+                        .map(|s| s.as_str())
+                        .unwrap_or("");
+
                     // Execute the CGI script with configured interpreter
                     match cgi_handler.execute_simple_with_interpreter(
                         script_path.to_string_lossy().to_string(), // convert path to String for CGI execution
@@ -135,6 +142,7 @@ pub fn route_request(
                         server_name,
                         server_port,
                         &client_addr.ip().to_string(), // Real client IP address (not hardcoded)
+                        cookies,
                         Some(cgi_path.as_str()), // Pass the configured interpreter from route config
                     ) {
                         // Handle CGI output or errors
