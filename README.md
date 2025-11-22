@@ -17,6 +17,26 @@ cargo run --bin server custom_config.json
 # Note: Port 8082 is shared between both servers for virtual hosting demonstration
 ```
 
+## Key Features
+
+### Server1 (Ports 8080, 8081, 8082)
+- **File serving** with custom error pages (404, 405)
+- **File uploads** via POST to `/upload`
+- **File management** via GET/DELETE on `/uploads`
+- **CGI support** with Python scripts at `/cgi-bin`
+- **Session-based authentication** with `/login` and `/secret` protected routes
+- **10MB body size limit**
+
+### Server2 (Ports 8082, 8083, 8084)
+- **File serving** with simplified configuration
+- **File uploads** via **POST or PUT** to `/upload` (multipart/form-data)
+- **Upload page** at `/upload.html` for browser-based uploads
+- **File management** via GET/DELETE on `/uploads` and `/files`
+- **2MB body size limit** for testing payload restrictions
+- **Virtual hosting** demonstration on shared port 8082
+
+```
+
 ## Complete Audit Checklist - Functional Requirements
 
 ### **Q1: How does an HTTP server work?**
@@ -381,7 +401,7 @@ curl http://127.0.0.1:8080/
       "ports": [8083, 8084],
       "server_name": "server2",
       "error_pages": {
-        "404": "www/server2/errors/404.html"
+        "405": "www/server2/errors/405.html"
       },
       "client_max_body_size": 2097152,
       "routes": [
@@ -439,7 +459,7 @@ curl http://localhost:8084  # Should hit server2
       "ports": [8082, 8083, 8084],
       "server_name": "server2",
       "error_pages": {
-        "404": "www/server2/errors/404.html"
+        "405": "www/server2/errors/405.html"
       },
       "client_max_body_size": 2097152,
       "routes": [
@@ -597,14 +617,26 @@ curl -H "Host: server2" http://127.0.0.1:8082/
       "client_max_body_size": 2097152,
       "routes": [
         {
-          "path": "/upload/",
+          "path": "/upload.html",
+          "methods": ["GET"],
+          "root": "www/server2",
+          "index": "upload.html"
+        },
+        {
+          "path": "/upload",
           "methods": ["POST", "PUT"],
           "upload_dir": "www/server2/uploads"
         },
         {
-          "path": "/uploads/",
+          "path": "/uploads",
           "methods": ["GET", "DELETE"],
           "root": "www/server2/uploads",
+          "directory_listing": false
+        },
+        {
+          "path": "/files",
+          "methods": ["GET", "DELETE"],
+          "root": "www/server2/files",
           "directory_listing": false
         },
         {
@@ -612,12 +644,6 @@ curl -H "Host: server2" http://127.0.0.1:8082/
           "methods": ["GET", "POST", "HEAD"],
           "root": "www/server2",
           "index": "index.html",
-          "directory_listing": true
-        },
-        {
-          "path": "/files",
-          "methods": ["GET", "DELETE"],
-          "root": "www/server2",
           "directory_listing": false
         }
       ]
@@ -636,8 +662,8 @@ curl -H "Host: server2" http://127.0.0.1:8082/
 - **Server2 (Ports 8082, 8083, 8084):**
   - Custom error page only for 405 (404 uses default fallback)
   - 2MB body size limit
-  - Simpler routes for testing
-  - Directory listing enabled on root
+  - Simpler routes for testing: upload (GET/POST/PUT), uploads, files
+  - Directory listing disabled on root
 
 - **Port 8082 is shared** between both servers for virtual hosting tests
 
@@ -704,7 +730,7 @@ curl -X POST -H "Content-Type: text/plain" --data-binary @large_payload.txt http
 
 **Current config (from config.json):**
 - Server1 has multiple routes: `/`, `/upload`, `/uploads/`, `/list`, `/cgi-bin`, `/login`, `/secret`, etc.
-- Server2 has routes: `/`, `/upload/`, `/uploads/`, `/files`
+- Server2 has routes: `/`, `/upload.html`, `/upload`, `/uploads`, `/files`
 
 **Test:**
 ```bash
@@ -745,6 +771,9 @@ curl http://localhost:8083/        # Should serve index.html (Server2)
 - **Server1 `/uploads/`:** `GET` and `DELETE` allowed
 - **Server1 `/list`:** Only `GET` allowed
 - **Server1 `/`:** `GET`, `POST`, `PUT`, `HEAD`, `OPTIONS` allowed
+- **Server2 `/upload.html`:** Only `GET` allowed
+- **Server2 `/upload`:** `POST` and `PUT` allowed
+- **Server2 `/uploads`:** `GET` and `DELETE` allowed
 
 **Test:**
 ```bash

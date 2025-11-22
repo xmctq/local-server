@@ -294,6 +294,33 @@ pub fn route_request(
                 }
                 Method::PUT => {
                     // Handle PUT requests (file upload/replacement)
+                    
+                    // Check if this route has upload_dir configured (for file uploads)
+                    if let Some(upload_dir) = &route.upload_dir {
+                        // Handle multipart file upload for PUT (same as POST)
+                        if let Some(content_type) = request.headers.get("content-type") {
+                            if content_type.starts_with("multipart/form-data") {
+                                match handle_file_upload(&request.body, content_type, upload_dir) {
+                                    Ok(json_response) => {
+                                        let mut response = HttpResponse::ok(json_response.as_bytes(), "application/json");
+                                        response.headers.insert("Access-Control-Allow-Origin".to_string(), "*".to_string());
+                                        response.headers.insert("Access-Control-Allow-Methods".to_string(), "PUT, OPTIONS".to_string());
+                                        response.headers.insert("Access-Control-Allow-Headers".to_string(), "Content-Type".to_string());
+                                        return Ok(response);
+                                    }
+                                    Err(error) => {
+                                        let error_json = format!(r#"{{"success": false, "message": "{}"}}"#, error);
+                                        let mut response = HttpResponse::ok(error_json.as_bytes(), "application/json");
+                                        response.status_code = 400;
+                                        response.reason_phrase = "Bad Request".to_string();
+                                        return Ok(response);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    
+                    // Regular PUT for file replacement (non-multipart)
                     let mut file_path = &request_path[route.path.len()..];
                     if file_path.is_empty() || file_path == "/" {
                         file_path = route.index.as_deref().unwrap_or("index.html");

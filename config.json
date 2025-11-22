@@ -115,26 +115,20 @@
       "client_max_body_size": 2097152,
       "routes": [
         {
-          "path": "/upload/",
-          "methods": ["POST", "PUT"],
-          "upload_dir": "www/server2/uploads"
+          "path": "/upload.html",
+          "methods": ["GET"],
+          "root": "www/server2",
+          "index": "upload.html"
         },
         {
-          "path": "/uploads/",
-          "methods": ["GET", "DELETE"],
-          "root": "www/server2/uploads",
-          "directory_listing": false
+          "path": "/upload",
+          "methods": ["POST", "PUT"],
+          "upload_dir": "www/server2/uploads"
         },
         {
           "path": "/uploads",
           "methods": ["GET", "DELETE"],
           "root": "www/server2/uploads",
-          "directory_listing": false
-        },
-        {
-          "path": "/files/",
-          "methods": ["GET", "DELETE"],
-          "root": "www/server2/files",
           "directory_listing": false
         },
         {

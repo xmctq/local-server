@@ -238,17 +238,29 @@ curl -i http://127.0.0.1:8080/
 sudo chmod 755 www
 ```
 
-### Test 27: PUT Method (501 Not Implemented)
+### Test 27: PUT Method (200 OK on Server1, with proper route)
 ```bash
-curl -i -X PUT http://127.0.0.1:8080/
+# PUT is supported on Server1 root path
+curl -i -X PUT -d "test content" http://127.0.0.1:8080/
 ```
-**Expected:** 501 Not Implemented (PUT method not yet implemented)
+**Expected:** 200 OK (PUT method is supported on Server1 root)
 
-### Test 28 DELETE Method (501 Not Implemented)
+### Test 27b: PUT Method for File Upload (Server2)
 ```bash
-curl -i -X DELETE http://127.0.0.1:8080/
+# PUT with multipart upload on Server2
+curl -i -X PUT -F "file=@testfile.txt" http://127.0.0.1:8083/upload
 ```
-**Expected:** 501 Not Implemented (DELETE method not yet implemented)
+**Expected:** 200 OK with JSON response showing uploaded file
+
+### Test 28: DELETE Method (200 OK with proper route)
+```bash
+# First upload a file to delete
+curl -X POST -F "file=@testfile.txt" http://127.0.0.1:8080/upload
+
+# Then delete it
+curl -i -X DELETE http://127.0.0.1:8080/uploads/testfile.txt
+```
+**Expected:** 200 OK (DELETE method is supported on uploads routes)
 
 ---
 
@@ -300,6 +312,134 @@ curl -i -X POST -d "username=admin&password=password123" \
 # 5. Access protected route with cookie (extract token from step 4)
 curl -i -H "Cookie: auth_token=YOUR_TOKEN_HERE" \
   http://127.0.0.1:8080/secret
+
+---
+
+# 2- Server2 Specific Tests (Ports 8082, 8083, 8084)
+
+## Upload Tests
+
+### Test S2-1: GET Upload Page
+```bash
+curl -i http://127.0.0.1:8083/upload.html
+```
+**Expected:** 200 OK with upload.html page
+
+### Test S2-2: POST File Upload
+```bash
+echo "Test file content" > testfile.txt
+curl -i -X POST -F "file=@testfile.txt" http://127.0.0.1:8083/upload
+```
+**Expected:** 200 OK with JSON response `{"success": true, ...}`
+
+### Test S2-3: PUT File Upload (Server2 Exclusive)
+```bash
+echo "PUT test content" > putfile.txt
+curl -i -X PUT -F "file=@putfile.txt" http://127.0.0.1:8083/upload
+```
+**Expected:** 200 OK with JSON response `{"success": true, ...}`
+
+### Test S2-4: GET Uploaded Files
+```bash
+curl -i http://127.0.0.1:8083/uploads/testfile.txt
+```
+**Expected:** 200 OK with file content
+
+### Test S2-5: DELETE Uploaded File
+```bash
+curl -i -X DELETE http://127.0.0.1:8083/uploads/testfile.txt
+```
+**Expected:** 200 OK - File deleted
+
+### Test S2-6: Upload Without Trailing Slash
+```bash
+echo "No slash test" > noslash.txt
+curl -i -X POST -F "file=@noslash.txt" http://127.0.0.1:8083/upload
+```
+**Expected:** 200 OK (route handles both /upload and /upload/)
+
+### Test S2-7: Re-upload Same File After Delete
+```bash
+# Upload file
+echo "Original content" > reupload.txt
+curl -i -X POST -F "file=@reupload.txt" http://127.0.0.1:8083/upload
+
+# Delete file
+curl -i -X DELETE http://127.0.0.1:8083/uploads/reupload.txt
+
+# Re-upload same file
+curl -i -X POST -F "file=@reupload.txt" http://127.0.0.1:8083/upload
+```
+**Expected:** All operations succeed (200 OK) - file should exist after re-upload
+
+## Method Restriction Tests
+
+### Test S2-8: Invalid Method on Upload Page
+```bash
+curl -i -X POST http://127.0.0.1:8083/upload.html
+```
+**Expected:** 405 Method Not Allowed
+
+### Test S2-9: Invalid Method on Upload Endpoint
+```bash
+curl -i -X GET http://127.0.0.1:8083/upload
+```
+**Expected:** 405 Method Not Allowed
+
+### Test S2-10: DELETE on Upload Endpoint
+```bash
+curl -i -X DELETE http://127.0.0.1:8083/upload
+```
+**Expected:** 405 Method Not Allowed
+
+## Body Size Limit Tests (Server2: 2MB limit)
+
+### Test S2-11: Upload Within Size Limit
+```bash
+# Create a 1MB file
+dd if=/dev/zero of=small.bin bs=1M count=1
+curl -i -X POST -F "file=@small.bin" http://127.0.0.1:8083/upload
+rm small.bin
+```
+**Expected:** 200 OK
+
+### Test S2-12: Upload Exceeding Size Limit
+```bash
+# Create a 3MB file (exceeds 2MB limit)
+dd if=/dev/zero of=large.bin bs=1M count=3
+curl -i -X POST -F "file=@large.bin" http://127.0.0.1:8083/upload
+rm large.bin
+```
+**Expected:** 413 Payload Too Large
+
+## Virtual Hosting Tests (Port 8082 Shared)
+
+### Test S2-13: Access Server2 on Shared Port with Host Header
+```bash
+curl -i -H "Host: server2" http://127.0.0.1:8082/
+```
+**Expected:** 200 OK with Server2 index.html
+
+### Test S2-14: Upload to Server2 via Shared Port
+```bash
+echo "Shared port upload" > shared.txt
+curl -i -X POST -F "file=@shared.txt" -H "Host: server2" http://127.0.0.1:8082/upload
+```
+**Expected:** 200 OK with JSON response
+
+### Test S2-15: Files Directory Access
+```bash
+curl -i http://127.0.0.1:8083/files
+```
+**Expected:** 404 Not Found or directory listing (depending on content)
+
+### Test S2-16: Files Directory DELETE
+```bash
+# First create a file in files directory
+echo "File to delete" > www/server2/files/deleteme.txt
+curl -i -X DELETE http://127.0.0.1:8083/files/deleteme.txt
+```
+**Expected:** 200 OK - File deleted
 
 # 6. Test protected dashboard
 curl -i -H "Cookie: auth_token=YOUR_TOKEN_HERE" \
